@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.1.0",
+  version = "1.1.1",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -341,8 +341,10 @@ local function updatePause()
     if tonumber(x) ~= nil then
       local pos = { tonumber(x), tonumber(y) or 0, tonumber(z) or 0 }
       if lastPos ~= nil then
-        local moved = math.abs(pos[1] - lastPos[1]) + math.abs(pos[2] - lastPos[2]) + math.abs(pos[3] - lastPos[3])
-        if moved > 0.5 then markActive() end
+        -- Only walking counts: height is ignored (bobbing in water, mounts settling)
+        -- and so are tiny shifts
+        local moved = math.abs(pos[1] - lastPos[1]) + math.abs(pos[2] - lastPos[2])
+        if moved > 1.5 then markActive() end
       end
       lastPos = pos
     end
@@ -1551,7 +1553,16 @@ local function OnLoad()
   if not okC then reportError("reset", errC) end
   if not resumed then pcall(applyPendingReset) end
   win:SetHandler("OnUpdate", onUpdate)
-  win:SetHandler("OnEvent", function() markActive() end)
+  win:SetHandler("OnEvent", function(_, event, a1, a2, a3)
+    if event == "MOUSE_DOWN" then
+      markActive()
+    elseif event == "SPELLCAST_SUCCEEDED" then
+      -- these also fire for your target and party members: only your own casts count
+      if a1 == "player" then markActive() end
+    elseif event == "SPELLCAST_START" then
+      if a3 == "player" then markActive() end
+    end
+  end)
   for _, e in ipairs(ACTIVITY_EVENTS) do
     pcall(function() win:RegisterEvent(e) end)
   end
