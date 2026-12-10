@@ -1,0 +1,62 @@
+# Taskmaster
+
+A task list and time management addon for ArcheAge Classic. Track your daily chores or one-off tasks, and see how long each one takes. 
+Back to chorin'!
+
+## Features
+
+- **Your own task list** (up to 25 tasks) with a done / total count and a progress bar.
+- **Daily tasks** untick themselves at the daily reset (midnight US Eastern, the server reset).
+- **Today**, **Session** and **Since last task** timers. Each ticked task shows how long it took.
+- The session carries on across **character switches** and short **disconnects or crashes**.
+- Timers **pause** while you're Away or idle.
+- Adjustable background opacity, with a separate **mouse-over** opacity.
+- Game-style icons, checkboxes, tooltips and settings window.
+
+## Using it
+
+- **Tick a task:** click it. **All** at the top ticks everything, or unticks everything once all are done.
+- **Cog:** opens Settings. The icon next to it minimizes the window to the title and timers.
+- **Move:** hold Shift and drag the title. You can lock the position in Settings.
+
+### Settings
+
+**Tasks**
+- Type a name and click **Add** (or press Enter).
+- **Untick at daily reset (midnight ET)** is on by default. Untick it before adding a one-off task.
+- **Repeat** (once up to 5x) is for tasks you do more than once a day. Each click in the list counts one (shown as 1/3, 2/3...), and the task is done when it reaches the total. Clicking a finished task starts it over.
+- **When** picks when daily tasks untick:
+  - **Next login after the daily reset** (default): playing through midnight keeps your ticks until your next session.
+  - **Right at the daily reset**: ticks clear at midnight even mid-session.
+- While Settings is open, each task shows **move up / move down / remove** buttons. Click a task to load it for **editing** (name, daily, times), change it, then click **Save**. Click the task again to cancel.
+
+**Timers**
+- Show or hide **Today**, **Session** and **Since last task**.
+- **Disconnect grace period** (5 / 10 / 15 / 30 / 60 min, default 15): if you're back within this time after a disconnect, crash or logout, your session continues. Only time with the game running counts.
+- **Idle pause** (off / 5 / 10 / 15 / 30 min, default 10): timers pause after this long without moving, clicking or casting. The idle minutes before the pause still count. Long crafting or fishing without moving may count as idle, so raise it or turn it off if needed.
+- Timers also pause while you have an "Away" or "AFK" buff.
+- **Chat message when timers pause** is off by default.
+- The reset button next to Session starts a new session.
+
+**Window**
+- **Lock window position.**
+- **Size**: 85%, 100%, 115%, 130% or 150% for the whole window and its text.
+- **Background** and **Mouse-over** opacity: click a block for 10% to 100%. Click Background's first block twice for 0% (text only). Mouse-over can't go below 10%.
+
+## Install
+
+**Classic Addon Manager:** search for **Taskmaster**.
+
+**Manual:**
+1. Copy the `taskmaster` folder into your `Addon` folder (usually `Documents\AAClassic\Addon`). The file must end up at `Addon\taskmaster\main.lua`.
+2. Enable **Taskmaster** in the in-game addon list.
+
+## Saved data
+
+- Tasks and settings are kept in the game's addon settings under `taskmaster`.
+- Timer data (today's total and the current session) is kept in `Addon\taskmaster_session.txt` (outside the addon folder, so updates keep it), so all your characters share it. Delete that file to reset the timers.
+- To use a fixed UTC hour for the daily reset instead of midnight Eastern, set `resetHourUTC` (0 to 23) in the addon settings.
+
+## Troubleshooting
+
+Errors show in chat as `[Taskmaster] ...`. If the game's icons or checkbox art can't load, the addon falls back to text buttons such as `[x]`.

@@ -1,0 +1,1550 @@
+-- Taskmaster for ArcheAge Classic
+--
+-- Your own checklist of daily tasks plus play-time timers, in one small window.
+--
+-- Main window: the title with done/total and a progress bar, the timers, an "All"
+-- checkbox and your tasks. Click a task to tick it. The cog opens Settings, the
+-- icon next to it minimizes. Drag the title to move the window (unless locked).
+--
+-- Settings: add tasks; while Settings is open each task shows move up / move down /
+-- remove buttons, and clicking a task loads it for renaming. Timers, grace period,
+-- idle pause, background opacity, window lock and chat messages are set here too.
+--
+-- Daily tasks ("Untick at daily reset", on by default for new tasks) untick at the
+-- daily reset, midnight US Eastern with daylight saving: by default at your next
+-- login after the reset, or optionally right at the reset.
+--
+-- Timers:
+--   Today: total of all sessions since the daily reset.
+--   Session: survives character switches; a crash, disconnect or short break doesn't
+--     end it if you're back within the disconnect grace period. Only time with the
+--     game running counts.
+--   Since last task: time since you last ticked a task (or the session started).
+--     Ticking a task also shows how long it took.
+-- All three pause while you're Away (a buff named "Away"/"AFK") or idle (no movement,
+-- clicks or casts for the "Idle pause" time; that idle time itself still counts).
+local api = require("api")
+
+local taskmaster_addon = {
+  name = "Taskmaster",
+  author = "Leviathan",
+  version = "1.0.0",
+  desc = "Daily task checklist with progress, play-time timers and time per task.",
+}
+
+local SETTINGS_ID = "taskmaster"
+-- Earlier names of this addon, newest first, to bring settings over from
+local MAX_TASKS = 25
+local MAX_NAME = 40
+local MAX_ERRORS_SHOWN = 3
+
+local WIN_W = 280
+local ROW_H = 22
+local HEADER_H = 38
+local LIST_TOP = 44
+local TIMER_ROW_H = 20
+local BOTTOM_PAD = 8
+local PANEL_W = 300
+local HOVER_CHECK_MS = 150
+local RESET_CHECK_MS = 60000
+local TICK_MS = 1000
+local SAVE_EVERY_MS = 30000
+local GRACE_CHOICES = { 5, 10, 15, 30, 60 } -- minutes
+local DEFAULT_GRACE = 15
+local IDLE_CHOICES = { 0, 5, 10, 15, 30 } -- minutes, 0 = off
+local DEFAULT_IDLE = 10
+local ACTIVITY_EVENTS = { "MOUSE_DOWN", "SPELLCAST_START", "SPELLCAST_SUCCEEDED" }
+
+local GOLD = { 0.86, 0.69, 0.33 }
+local DIM = { 0.72, 0.70, 0.66 }
+local DONE = { 0.45, 0.80, 0.45 }
+local RED = { 0.90, 0.35, 0.30 }
+local BRIGHT = { 0.97, 0.95, 0.90 }
+local VALUE_X = 120 -- timer values line up in a column here
+
+local settings
+local win
+local tasks = {}       -- { { name = "...", done = true/false, daily = true/false, took = secs }, ... }
+local newIsDaily = true  -- the "Untick at daily reset" box in Settings
+local newTimes = 1       -- how many ticks a new task needs (1-5)
+local MAX_TIMES = 5
+local editIndex = nil    -- task being renamed in Settings, or nil when adding
+local panel               -- the Settings window
+local panelShown = false
+local settingsOpen = false
+local hovered = false
+local tooltip             -- shared tooltip window
+local timersDirty = true  -- colours need refreshing (pause state changed)
+local lastTimerText = {}  -- skip SetText when a timer's text hasn't changed
+local sinceHover = 0
+local sinceResetCheck = 0
+local sinceTick, sinceSave = 0, 0
+local sessionSecs = 0    -- time played this session (game running only)
+local lastTaskMark = 0   -- sessionSecs when a task was last ticked
+local daySecs = 0        -- time played since the daily reset (all sessions)
+local dayKey = nil       -- which reset-day daySecs belongs to (kept in session.txt)
+local clockSecs = 0      -- seconds since the addon loaded, for idle tracking
+local lastActivity = 0   -- clockSecs of the last movement, click or cast
+local lastPos = nil
+local pausedWhy = nil    -- nil, "Away" or "idle"
+local buffNames = {}     -- buff_id -> lower-case name, so tooltips are read once
+local errorsShown = 0
+
+local function info(text) api.Log:Info("[Taskmaster] " .. tostring(text)) end
+
+local function reportError(where, err)
+  if errorsShown >= MAX_ERRORS_SHOWN then return end
+  errorsShown = errorsShown + 1
+  api.Log:Err("[Taskmaster] " .. tostring(where) .. ": " .. tostring(err))
+end
+
+-- Saving ------------------------------------------------------------------------
+-- Tasks are saved as one string, one task per line: first character 1/0 = done,
+-- second d/- = resets daily, then the seconds it took (may be empty), "|", the name.
+-- (One string because it's not confirmed the game's settings file keeps nested
+-- tables.) Older versions: format 2 had no time, v1.0 had no daily character.
+
+local function trim(s) return (string.gsub(s or "", "^%s*(.-)%s*$", "%1")) end
+
+local function loadTasks()
+  tasks = {}
+  local raw = settings.tasks
+  if type(raw) ~= "string" then return end
+  for line in string.gmatch(raw, "[^\n]+") do
+    local flag = string.sub(line, 1, 1)
+    local daily, name, took = false, nil, nil
+    local times, count = 1, (flag == "1") and 1 or 0
+    if settings.taskFormat == 4 then
+      -- count digit, d/-, times digit, seconds, "|", name
+      count = tonumber(flag) or 0
+      daily = string.sub(line, 2, 2) == "d"
+      times = tonumber(string.sub(line, 3, 3)) or 1
+      local secs, rest = string.match(string.sub(line, 4), "^(%d*)|(.*)$")
+      took = tonumber(secs)
+      name = trim(rest or string.sub(line, 4))
+    elseif settings.taskFormat == 3 then
+      daily = string.sub(line, 2, 2) == "d"
+      local secs, rest = string.match(string.sub(line, 3), "^(%d*)|(.*)$")
+      took = tonumber(secs)
+      name = trim(rest or string.sub(line, 3))
+    elseif settings.taskFormat == 2 then
+      daily = string.sub(line, 2, 2) == "d"
+      name = trim(string.sub(line, 3))
+    else
+      name = trim(string.sub(line, 2))
+    end
+    if name ~= "" and #tasks < MAX_TASKS then
+      if times < 1 or times > MAX_TIMES then times = 1 end
+      if count > times then count = times end
+      local done = count >= times
+      tasks[#tasks + 1] = { name = name, done = done, daily = daily, times = times, count = count,
+        took = (count > 0) and took or nil }
+    end
+  end
+end
+
+local function saveTasks()
+  local parts = {}
+  for i, t in ipairs(tasks) do
+    local took = ((t.count or 0) > 0 and t.took ~= nil) and tostring(math.floor(t.took)) or ""
+    parts[i] = tostring(t.count or 0) .. (t.daily and "d" or "-") .. tostring(t.times or 1)
+      .. took .. "|" .. t.name
+  end
+  settings.taskFormat = 4
+  settings.tasks = table.concat(parts, "\n")
+  api.SaveSettings()
+end
+
+-- Sets how many times a task has been done; done = all of them
+local function setCount(t, n)
+  local times = t.times or 1
+  if n < 0 then n = 0 elseif n > times then n = times end
+  t.count = n
+  t.done = n >= times
+  if n == 0 then t.took = nil end
+end
+
+local function doneCount()
+  local n = 0
+  for _, t in ipairs(tasks) do
+    if t.done then n = n + 1 end
+  end
+  return n
+end
+
+-- When daily tasks untick: "session" (default) = at the start of your first session
+-- after the daily reset, so playing through midnight keeps your ticks; "reset" = right
+-- at the daily reset (midnight US Eastern), even mid-session.
+local function resetMode()
+  return settings.resetMode == "reset" and "reset" or "session"
+end
+
+-- Timers ------------------------------------------------------------------------
+
+local function fmtTime(secs)
+  secs = math.max(0, math.floor(secs or 0))
+  local h = math.floor(secs / 3600)
+  local m = math.floor((secs % 3600) / 60)
+  local sec = secs % 60
+  if h > 0 then return string.format("%dh %02dm", h, m) end
+  return string.format("%dm %02ds", m, sec)
+end
+
+local function shortTime(secs)
+  secs = math.max(0, math.floor(secs or 0))
+  local h = math.floor(secs / 3600)
+  local m = math.floor((secs % 3600) / 60)
+  if h > 0 then return string.format("%dh%02dm", h, m) end
+  if m > 0 then return m .. "m" end
+  return secs .. "s"
+end
+
+-- PC clock as (days since 1970, seconds into that UTC day), or nil.
+-- In AAC GetLocalTime gives unix seconds as a digit string, and the game's Lua numbers
+-- are too imprecise to hold a whole unix time (they round to ~128 s steps), so the
+-- digits are split into days and seconds without ever making the big number.
+local lastClockRaw = nil
+local function nowDaySec()
+  local ok, t = pcall(function() return api.Time:GetLocalTime() end)
+  lastClockRaw = ok and t or nil
+  if not ok or t == nil then return nil end
+  local digits
+  if type(t) == "number" then
+    digits = string.format("%.0f", t)
+  else
+    digits = string.match(tostring(t), "^%s*(%d+)")
+  end
+  if digits == nil or #digits < 9 then return nil end
+  if #digits >= 12 then digits = string.sub(digits, 1, -4) end -- milliseconds
+  local days, rem = 0, 0
+  for i = 1, #digits do
+    rem = rem * 10 + tonumber(string.sub(digits, i, i))
+    local q = math.floor(rem / 86400)
+    days = days * 10 + q
+    rem = rem - q * 86400
+  end
+  return days, rem
+end
+
+local function graceMinutes()
+  local g = tonumber(settings.graceMinutes)
+  if g == nil or g <= 0 then return DEFAULT_GRACE end
+  return g
+end
+
+local function idleMinutes()
+  local g = tonumber(settings.idleMinutes)
+  if g == nil or g < 0 then return DEFAULT_IDLE end
+  return g
+end
+
+-- Session state lives in its own file, written straight away, so it carries over
+-- character switches and crashes no matter how the game keeps addon settings.
+-- It sits in the Addon folder itself (Addon/taskmaster_session.txt), not inside
+-- Addon/taskmaster/, so replacing the addon's folder for an update doesn't wipe it.
+local SESSION_FILE = "taskmaster_session.txt"
+local OLD_SESSION_FILES = { "taskmaster/session.txt" }
+local currentResetDay -- defined with the daily reset code below
+
+local function readSessionFile()
+  local ok, t = pcall(function() return api.File:Read(SESSION_FILE) end)
+  if ok and type(t) == "table" then return t end
+  -- Earlier test builds kept it inside the addon folder
+  for _, path in ipairs(OLD_SESSION_FILES) do
+    ok, t = pcall(function() return api.File:Read(path) end)
+    if ok and type(t) == "table" then return t end
+  end
+  return {}
+end
+
+local function saveSession()
+  local d, sec = nowDaySec()
+  local data = {
+    daySecs = math.floor(daySecs),
+    day = dayKey,
+    sessionSecs = math.floor(sessionSecs),
+    lastTaskMark = math.floor(lastTaskMark),
+    lastSeenDay = d,
+    lastSeenSec = sec,
+  }
+  local ok, err = pcall(function() api.File:Write(SESSION_FILE, data) end)
+  if not ok then
+    reportError("session file", err)
+  elseif settings.sessionFileOK ~= true then
+    settings.sessionFileOK = true
+  end
+end
+
+local function startNewSession()
+  sessionSecs, lastTaskMark = 0, 0
+  saveSession()
+end
+
+-- On load (login, character switch, reload): carry on the saved session if the game
+-- was last seen within the grace period, otherwise start a new one.
+local function resumeOrStartSession(file)
+  local d, sec = nowDaySec()
+  local ld, ls = tonumber(file.lastSeenDay), tonumber(file.lastSeenSec)
+  local saved = tonumber(file.sessionSecs)
+  if d ~= nil and ld ~= nil and ls ~= nil and saved ~= nil then
+    local away = (d - ld) * 86400 + (sec - ls)
+    if away >= 0 and away <= graceMinutes() * 60 then
+      sessionSecs = saved
+      lastTaskMark = math.min(tonumber(file.lastTaskMark) or 0, saved)
+      return true
+    end
+  end
+  startNewSession()
+  return false
+end
+
+-- Away / idle -------------------------------------------------------------------
+
+local function buffName(id)
+  if id == nil then return "" end
+  if buffNames[id] == nil then
+    local name = ""
+    pcall(function()
+      local tip = api.Ability:GetBuffTooltip(id)
+      if type(tip) == "table" and type(tip.name) == "string" then name = tip.name end
+    end)
+    buffNames[id] = string.lower(name)
+  end
+  return buffNames[id]
+end
+
+local function isAway()
+  local ok, away = pcall(function()
+    local n = tonumber(api.Unit:UnitBuffCount("player")) or 0
+    for i = 1, n do
+      local b = api.Unit:UnitBuff("player", i)
+      if type(b) == "table" then
+        local name = buffName(b.buff_id)
+        if string.find(name, "away", 1, true) or string.find(name, "afk", 1, true) then
+          return true
+        end
+      end
+    end
+    return false
+  end)
+  return ok and away == true
+end
+
+local function markActive() lastActivity = clockSecs end
+
+-- Called once a second: notes movement, then decides whether timers should pause
+local function updatePause()
+  local okP, x, y, z = pcall(function() return api.Unit:UnitWorldPosition("player") end)
+  if okP then
+    if type(x) == "table" then x, y, z = x.x or x[1], x.y or x[2], x.z or x[3] end
+    if tonumber(x) ~= nil then
+      local pos = { tonumber(x), tonumber(y) or 0, tonumber(z) or 0 }
+      if lastPos ~= nil then
+        local moved = math.abs(pos[1] - lastPos[1]) + math.abs(pos[2] - lastPos[2]) + math.abs(pos[3] - lastPos[3])
+        if moved > 0.5 then markActive() end
+      end
+      lastPos = pos
+    end
+  end
+  local before = pausedWhy
+  if isAway() then
+    pausedWhy = "Away"
+  elseif idleMinutes() > 0 and clockSecs - lastActivity >= idleMinutes() * 60 then
+    pausedWhy = "idle"
+  else
+    pausedWhy = nil
+  end
+  if pausedWhy ~= before then
+    timersDirty = true
+    if settings.chatPause ~= true then return end -- chat lines are opt-in
+    if pausedWhy ~= nil then
+      info("Timers paused (" .. pausedWhy .. ").")
+    else
+      info("Timers running again.")
+    end
+  end
+end
+
+-- UI helpers --------------------------------------------------------------------
+
+-- Settings uses the game's own window (light parchment) when it can, so its text
+-- gets dark colours; the fallback panel is dark like the main window.
+local P = { text = DIM, head = GOLD, link = GOLD, shadow = true }
+local NATIVE_P = { text = { 0.33, 0.24, 0.13 }, head = { 0.40, 0.25, 0.05 }, link = { 0.62, 0.36, 0.04 }, shadow = false }
+
+local function setColor(label, c)
+  pcall(function() label.style:SetColor(c[1], c[2], c[3], 1) end)
+end
+
+local function addLabel(parent, id, x, y, w, h, onClick)
+  local label = parent:CreateChildWidget("label", id, 0, true)
+  label:AddAnchor("TOPLEFT", parent, x, y)
+  label:SetExtent(w, h or 18)
+  label.style:SetShadow(true)
+  label.style:SetAlign(ALIGN.LEFT)
+  ApplyTextColor(label, FONT_COLOR.WHITE)
+  if onClick ~= nil then
+    label:SetHandler("OnClick", function()
+      markActive()
+      local ok, err = pcall(onClick)
+      if not ok then reportError(id, err) end
+    end)
+  end
+  return label
+end
+
+-- Checkbox look for a clickable label: the game's checkbox art (ui/button/check_button.dds,
+-- coords as in the Timers addon) at the label's left, text inset past it.
+-- Falls back to [x] / [  ] text if the art can't be made.
+local CHECK_COORDS = { off = { 0, 0, 18, 17 }, on = { 18, 0, 18, 17 }, part = { 18, 17, 18, 17 } }
+local function makeCheckable(label)
+  local ok = pcall(function()
+    label.boxes = {}
+    for key, c in pairs(CHECK_COORDS) do
+      local d = label:CreateImageDrawable("ui/button/check_button.dds", "artwork")
+      d:SetTexture("ui/button/check_button.dds")
+      d:SetCoords(c[1], c[2], c[3], c[4])
+      d:SetExtent(16, 15)
+      d:AddAnchor("LEFT", label, 0, 0)
+      d:Show(false)
+      label.boxes[key] = d
+    end
+  end)
+  if not ok then
+    label.boxes = nil
+    return
+  end
+  label.inset = pcall(function() label:SetInset(22, 0, 0, 0) end)
+end
+
+-- state: true, false or "part". Only touches the widgets when something changed.
+local function setCheck(label, state, text)
+  local key = (state == "part") and "part" or (state and "on" or "off")
+  if label.lastKey == key and label.lastText == text then return end
+  label.lastKey, label.lastText = key, text
+  if label.boxes ~= nil then
+    for k, d in pairs(label.boxes) do
+      pcall(function() d:Show(k == key) end)
+    end
+    label:SetText((label.inset and "" or "      ") .. text)
+  else
+    local mark = (state == "part") and "[-]" or (state and "[x]" or "[  ]")
+    label:SetText(mark .. " " .. text)
+  end
+end
+
+local function onClickSafe(widget, id, fn)
+  widget:SetHandler("OnClick", function()
+    markActive()
+    local ok, err = pcall(fn)
+    if not ok then reportError(id, err) end
+  end)
+end
+
+local function addButton(parent, id, x, y, w, text, onClick)
+  local ok, b = pcall(function()
+    local button = parent:CreateChildWidget("button", id, 0, true)
+    button:AddAnchor("TOPLEFT", parent, x, y)
+    api.Interface:ApplyButtonSkin(button, BUTTON_BASIC.DEFAULT)
+    button:SetExtent(w, 26) -- after the skin, which sets its own size
+    button:SetText(text)
+    button:Show(true)
+    return button
+  end)
+  if not ok or b == nil then
+    b = addLabel(parent, id, x, y + 3, w, 18)
+    b:SetText("[ " .. text .. " ]")
+    b.isLabel = true
+  end
+  onClickSafe(b, id, onClick)
+  return b
+end
+
+local function setButtonText(b, text)
+  pcall(function() b:SetText(b.isLabel and ("[ " .. text .. " ]") or text) end)
+end
+
+-- A small button wearing one of the game's skins (remove, reset, arrows...).
+-- Falls back to a coloured text label if the skin is missing.
+local function iconButton(parent, id, skin, size, onClick, fallbackText, fallbackColor)
+  local ok, b = pcall(function()
+    if skin == nil then error("skin missing") end
+    local button = parent:CreateChildWidget("button", id, 0, true)
+    button:AddAnchor("TOPLEFT", parent, 0, 0)
+    api.Interface:ApplyButtonSkin(button, skin)
+    if size ~= nil then button:SetExtent(size[1], size[2]) end
+    button:Show(true)
+    return button
+  end)
+  if not ok or b == nil then
+    b = addLabel(parent, id .. "Text", 0, 0, (size and size[1] or 16) + 6, 18)
+    b:SetText(fallbackText)
+    setColor(b, fallbackColor or GOLD)
+  end
+  onClickSafe(b, id, onClick)
+  return b
+end
+
+local function skin(group, key)
+  local ok, v = pcall(function() return group[key] end)
+  if ok then return v end
+  return nil
+end
+
+-- Background: dark fill plus a thin gold frame; its opacity comes from settings.
+local function createBackground(w)
+  w.bgParts = {}
+  local ok = pcall(function()
+    local fill = w:CreateColorDrawable(0.05, 0.045, 0.035, 0.90, "background")
+    fill:AddAnchor("TOPLEFT", w, 0, 0)
+    fill:AddAnchor("BOTTOMRIGHT", w, 0, 0)
+    w.bgParts[#w.bgParts + 1] = { d = fill, c = { 0.05, 0.045, 0.035 }, a = 0.90 }
+    local function line(a1, a2, x1, y1, x2, y2, alpha)
+      local l = w:CreateColorDrawable(GOLD[1], GOLD[2], GOLD[3], alpha, "artwork")
+      l:AddAnchor(a1, w, x1, y1)
+      l:AddAnchor(a2, w, x2, y2)
+      w.bgParts[#w.bgParts + 1] = { d = l, c = GOLD, a = alpha }
+    end
+    line("TOPLEFT", "TOPRIGHT", 0, 0, 0, 3, 0.95)
+    line("BOTTOMLEFT", "BOTTOMRIGHT", 0, -1, 0, 0, 0.6)
+    line("TOPLEFT", "BOTTOMLEFT", 0, 0, 1, 0, 0.6)
+    line("TOPRIGHT", "BOTTOMRIGHT", -1, 0, 0, 0, 0.6)
+  end)
+  if not ok then
+    pcall(function()
+      local bg = w:CreateNinePartDrawable(TEXTURE_PATH.HUD, "background")
+      bg:SetTextureInfo("bg_quest")
+      bg:SetColor(0, 0, 0, 0.85)
+      bg:AddAnchor("TOPLEFT", w, 0, 0)
+      bg:AddAnchor("BOTTOMRIGHT", w, 0, 0)
+      w.bgParts[#w.bgParts + 1] = { d = bg, c = { 0, 0, 0 }, a = 0.85 }
+    end)
+  end
+end
+
+-- Background opacity, 0-100 %. Text always stays fully visible. "Mouse-over" is
+-- used while the mouse is over the window or Settings is open (minimum 10 %).
+local function pct(key)
+  local v = tonumber(settings[key])
+  if v == nil then
+    if settings.solid == false then return 0 end -- v1.5 and older: Solid / Clear switch
+    return 90
+  end
+  local minV = (key == "hoverOpacity") and 10 or 0
+  return math.max(minV, math.min(100, math.floor(v / 10 + 0.5) * 10))
+end
+
+local lastBgAlpha = nil
+local function applyBackground()
+  if win == nil then return end
+  local v = ((hovered or settingsOpen) and pct("hoverOpacity") or pct("opacity")) / 100
+  if v == lastBgAlpha then return end
+  lastBgAlpha = v
+  for _, p in ipairs(win.bgParts) do
+    -- each part keeps its own look; v scales it (90 % = the original solid look)
+    local a = math.min(1, p.a * v / 0.9)
+    pcall(function() p.d:SetColor(p.c[1], p.c[2], p.c[3], a) end)
+  end
+end
+
+-- Tooltip: a small HUD-styled box (same art as the Timers addon's tooltip)
+local function createTooltip()
+  local t = api.Interface:CreateEmptyWindow("taskmasterTooltip")
+  pcall(function()
+    local bg = t:CreateNinePartDrawable(TEXTURE_PATH.HUD, "background")
+    bg:AddAnchor("TOPLEFT", t, 0, 0)
+    bg:AddAnchor("BOTTOMRIGHT", t, 0, 0)
+    bg:SetCoords(733, 169, 14, 15)
+    bg:SetInset(7, 7, 6, 7)
+  end)
+  t.text = t:CreateChildWidget("label", "taskmasterTooltipText", 0, true)
+  t.text:AddAnchor("CENTER", t, 0, 0)
+  pcall(function() t.text:SetAutoResize(true) end)
+  t.text:SetHeight(16)
+  t.text.style:SetAlign(ALIGN.LEFT)
+  ApplyTextColor(t.text, FONT_COLOR.WHITE)
+  t:Show(false)
+  return t
+end
+
+local function showTip(widget, text)
+  if tooltip == nil or text == nil then return end
+  pcall(function()
+    tooltip.text:SetText(text)
+    local w = tonumber(tooltip.text:GetWidth()) or (#text * 6)
+    tooltip:SetExtent(w + 20, 28)
+    tooltip:RemoveAllAnchors()
+    tooltip:AddAnchor("BOTTOMLEFT", widget, "TOPLEFT", 0, -4)
+    tooltip:Show(true)
+  end)
+end
+
+local function hideTip()
+  if tooltip ~= nil then pcall(function() tooltip:Show(false) end) end
+end
+
+-- Mouse-over: OnEnter / OnLeave on the window and its parts (what the Timers addon
+-- uses), with the mouse position vs the window's rectangle as a backup.
+-- GetMousePos is in screen pixels, like GetEffectiveOffset / GetEffectiveExtent.
+local enteredByEvent = false
+local function hook(widget, tip, partOfMain)
+  pcall(function()
+    widget:SetHandler("OnEnter", function()
+      if partOfMain then enteredByEvent = true end
+      local text = type(tip) == "function" and tip() or tip
+      if text ~= nil then showTip(widget, text) end
+    end)
+    widget:SetHandler("OnLeave", function()
+      if partOfMain then enteredByEvent = false end
+      if tip ~= nil then hideTip() end
+    end)
+  end)
+end
+
+local function mouseInside(w)
+  local ok, inside = pcall(function()
+    local mx, my = api.Input:GetMousePos()
+    mx, my = tonumber(mx), tonumber(my)
+    if mx == nil or my == nil then return false end
+    local x, y, ww, hh
+    if w.GetEffectiveOffset ~= nil and w.GetEffectiveExtent ~= nil then
+      x, y = w:GetEffectiveOffset()
+      ww, hh = w:GetEffectiveExtent()
+    else
+      local scale = 1
+      pcall(function() scale = tonumber(api.Interface:GetUIScale()) or 1 end)
+      if scale <= 0 then scale = 1 end
+      mx, my = mx / scale, my / scale
+      x, y = w:GetOffset()
+      ww, hh = w:GetExtent()
+    end
+    x, y, ww, hh = tonumber(x), tonumber(y), tonumber(ww), tonumber(hh)
+    if x == nil or y == nil or ww == nil or hh == nil then return false end
+    return mx >= x and mx <= x + ww and my >= y and my <= y + hh
+  end)
+  return ok and inside == true
+end
+
+local function updateHover()
+  if win == nil then return end
+  -- Nothing to change on hover when both opacities match: skip the work
+  if pct("hoverOpacity") == pct("opacity") then return end
+  local over = enteredByEvent or mouseInside(win)
+  if not over then pcall(function() over = win:IsMouseOver() == true end) end
+  if over ~= hovered then
+    hovered = over
+    applyBackground()
+  end
+end
+
+local function clearFocus()
+  if win ~= nil and win.edit ~= nil then
+    pcall(function() win.edit:ClearFocus() end)
+  end
+end
+
+-- Drawing -----------------------------------------------------------------------
+
+local function place(widget, x, y, visible)
+  if widget == nil then return end
+  -- Re-anchor only when the spot changed; Show only when visibility changed
+  if widget.px ~= x or widget.py ~= y then
+    widget.px, widget.py = x, y
+    pcall(function() widget:RemoveAllAnchors() end)
+    widget:AddAnchor("TOPLEFT", win, x, y)
+  end
+  if widget.shown ~= visible then
+    widget.shown = visible
+    widget:Show(visible)
+  end
+end
+
+-- Window size, applied only when it changes
+local lastScale = nil
+local function applyLook()
+  local scale = settings.uiScale or 100
+  if scale ~= lastScale then
+    lastScale = scale
+    pcall(function() win:SetScale(scale / 100) end)
+    if panel ~= nil then pcall(function() panel:SetScale(scale / 100) end) end
+  end
+end
+
+local function redraw()
+  if win == nil then return end
+  local minimized = settings.minimized == true
+  local count = #tasks
+  local done = doneCount()
+
+  win.title:SetText("MY TASKS   " .. done .. "/" .. count)
+  setColor(win.title, (count > 0 and done == count) and DONE or GOLD)
+  if win.minIcon ~= nil then
+    pcall(function()
+      win.minIcon:Show(not minimized)
+      win.maxIcon:Show(minimized)
+    end)
+  else
+    pcall(function() win.minButton:SetText(minimized and "[+]" or "[-]") end)
+  end
+
+  -- Progress bar under the title
+  pcall(function()
+    local full = WIN_W - 24
+    win.barTrack:Show(count > 0)
+    win.barFill:Show(count > 0 and done > 0)
+    if count > 0 and done > 0 then
+      win.barFill:SetExtent(math.max(1, math.floor(full * done / count)), 3)
+      local c = (done == count) and DONE or GOLD
+      win.barFill:SetColor(c[1], c[2], c[3], 0.95)
+    end
+  end)
+
+  -- Timer lines (shown even when minimized)
+  local showDay = settings.showDay ~= false
+  local showSession = settings.showSession ~= false
+  local showTask = settings.showTaskTimer ~= false
+  local y = LIST_TOP
+  place(win.dayName, 12, y, showDay)
+  place(win.dayLabel, VALUE_X, y, showDay)
+  if showDay then y = y + TIMER_ROW_H end
+  place(win.sessionName, 12, y, showSession)
+  place(win.sessionLabel, VALUE_X, y, showSession)
+  place(win.sessionRestart, WIN_W - 30, y, showSession)
+  if showSession then y = y + TIMER_ROW_H end
+  place(win.taskName, 12, y, showTask)
+  place(win.taskLabel, VALUE_X, y, showTask)
+  if showTask then y = y + TIMER_ROW_H end
+  local anyTimer = showDay or showSession or showTask
+  local timersBottom = y
+
+  -- Divider between the timers and the list
+  local showList = not minimized
+  place(win.divider, 12, y + 3, anyTimer and showList)
+  if anyTimer and showList then y = y + 10 end
+
+  -- "All" checkbox above the list
+  place(win.allBox, 12, y, showList and count > 0)
+  if count > 0 then
+    setCheck(win.allBox, (done == count) or (done > 0 and "part"), "All")
+    setColor(win.allBox, done == count and DONE or GOLD)
+    if showList then y = y + ROW_H end
+  end
+
+  local editing = settingsOpen
+  for i = 1, MAX_TASKS do
+    local row = win.rows[i]
+    local t = tasks[i]
+    local visible = showList and t ~= nil
+    local ry = y + (i - 1) * ROW_H
+    place(row.check, 12, ry, visible)
+    place(row.took, WIN_W - 64, ry, visible and not editing and t.took ~= nil and (t.count or 0) > 0)
+    place(row.up, WIN_W - 70, ry + 1, visible and editing)
+    place(row.down, WIN_W - 50, ry + 1, visible and editing)
+    place(row.remove, WIN_W - 28, ry + 1, visible and editing)
+    if t ~= nil then
+      local times = t.times or 1
+      local label = t.name
+      if times > 1 then label = label .. "  " .. (t.count or 0) .. "/" .. times end
+      if editing and t.daily then label = label .. "  (daily)" end
+      setCheck(row.check, t.done or ((t.count or 0) > 0 and "part"), label)
+      local c = (editing and editIndex == i) and GOLD or (t.done and DONE or DIM)
+      setColor(row.check, c)
+      if t.took ~= nil and (t.count or 0) > 0 then row.took:SetText(shortTime(t.took)) end
+    end
+  end
+  place(win.empty, 12, y, showList and count == 0)
+  if showList then y = y + math.max(count, 1) * ROW_H end
+
+  if minimized then
+    win:SetExtent(WIN_W, math.max(HEADER_H, timersBottom + 4))
+  else
+    win:SetExtent(WIN_W, y + BOTTOM_PAD)
+  end
+
+  -- Settings window
+  if panel ~= nil then
+    if panelShown ~= settingsOpen then
+      panelShown = settingsOpen
+      panel:Show(settingsOpen)
+    end
+    if settingsOpen then
+      setCheck(win.showDayBox, showDay, "Today")
+      setCheck(win.showSessionBox, showSession, "Session")
+      setCheck(win.showTaskBox, showTask, "Since last task")
+      win.graceBox:SetText("Disconnect grace period: " .. graceMinutes() .. "m")
+      win.idleBox:SetText("Idle pause: " .. (idleMinutes() > 0 and (idleMinutes() .. "m") or "off"))
+      setCheck(win.dailyBox, newIsDaily, "Untick at daily reset (midnight ET)")
+      win.timesBox:SetText("Repeat: " .. (newTimes == 1 and "once" or (newTimes .. "x")))
+      win.modeBox:SetText(resetMode() == "reset" and "When: right at the daily reset"
+        or "When: next login after the daily reset")
+      setCheck(win.lockBox, settings.locked == true, "Lock window position")
+      setCheck(win.chatBox, settings.chatPause == true, "Chat message when timers pause")
+      if editIndex ~= nil and tasks[editIndex] ~= nil then
+        win.addHint:SetText("Edit (click the task again to cancel)")
+        setButtonText(win.addButton, "Save")
+      else
+        win.addHint:SetText("Add a task")
+        setButtonText(win.addButton, "Add")
+      end
+      win.sizeBox:SetText("Size: " .. (settings.uiScale or 100) .. "%")
+      for _, sl in ipairs(win.sliders) do
+        local v = pct(sl.key)
+        if sl.lastV ~= v then
+          sl.lastV = v
+          for i, seg in ipairs(sl.segs) do
+            pcall(function()
+              if i * 10 <= v and v > 0 then seg:SetColor(GOLD[1], GOLD[2], GOLD[3], 0.95)
+              else seg:SetColor(0.25, 0.23, 0.20, 0.9) end
+            end)
+          end
+          sl.value:SetText(v .. "%")
+        end
+      end
+    end
+  end
+  applyBackground()
+  applyLook()
+end
+
+-- Actions -----------------------------------------------------------------------
+
+local function cancelEdit()
+  editIndex = nil
+  newIsDaily = true -- new tasks are daily unless you untick it
+  newTimes = 1
+  pcall(function() win.edit:SetText("") end)
+end
+
+local function submitTask()
+  local text = ""
+  pcall(function() text = win.edit:GetText() or "" end)
+  text = trim(string.gsub(text, "[\r\n]", " "))
+  if text == "" then return end
+  if #text > MAX_NAME then text = string.sub(text, 1, MAX_NAME) end
+  if editIndex ~= nil and tasks[editIndex] ~= nil then
+    local t = tasks[editIndex]
+    t.name = text
+    t.daily = newIsDaily
+    t.times = newTimes
+    setCount(t, t.count or 0)
+    cancelEdit()
+  else
+    if #tasks >= MAX_TASKS then
+      info("The list is full (" .. MAX_TASKS .. " tasks). Remove one first.")
+      return
+    end
+    tasks[#tasks + 1] = { name = text, done = false, daily = newIsDaily, times = newTimes, count = 0 }
+    newIsDaily = true
+    newTimes = 1
+    pcall(function() win.edit:SetText("") end)
+  end
+  saveTasks()
+  redraw()
+end
+
+-- Daily reset ---------------------------------------------------------------------
+-- A "reset day" number that goes up by one at each reset, from nowDaySec().
+
+local function jdn(y, m, d)
+  local a = math.floor((14 - m) / 12)
+  local yy = y + 4800 - a
+  local mm = m + 12 * a - 3
+  return d + math.floor((153 * mm + 2) / 5) + 365 * yy
+    + math.floor(yy / 4) - math.floor(yy / 100) + math.floor(yy / 400) - 32045
+end
+
+-- Optional override: set resetHourUTC (0-23) in the settings to use a fixed UTC hour
+local function resetHourOverride()
+  local h = tonumber(settings.resetHourUTC)
+  if h == nil or h < 0 or h > 23 then return nil end
+  return math.floor(h)
+end
+
+-- Days since 1970-01-01 for a date (pure integer math, no os.time in the sandbox)
+local function daysFromCivil(y, m, d)
+  return jdn(y, m, d) - 2440588
+end
+
+-- Hours US Eastern is behind UTC at this moment: 4 in daylight saving, else 5.
+-- Daylight saving runs from the 2nd Sunday of March 2:00 EST (07:00 UTC) to the
+-- 1st Sunday of November 2:00 EDT (06:00 UTC).
+local function easternOffsetHours(days, sec)
+  local y = 1970 + math.floor(days / 365.2425)
+  if daysFromCivil(y, 1, 1) > days then y = y - 1 end
+  if daysFromCivil(y + 1, 1, 1) <= days then y = y + 1 end
+  local function nthSunday(month, n)
+    local first = daysFromCivil(y, month, 1)
+    local weekday = (first + 4) % 7 -- 0 = Sunday; 1970-01-01 was a Thursday
+    return first + ((7 - weekday) % 7) + (n - 1) * 7
+  end
+  local startDay, endDay = nthSunday(3, 2), nthSunday(11, 1)
+  local afterStart = days > startDay or (days == startDay and sec >= 7 * 3600)
+  local beforeEnd = days < endDay or (days == endDay and sec < 6 * 3600)
+  if afterStart and beforeEnd then return 4 end
+  return 5
+end
+
+currentResetDay = function()
+  local days, sec = nowDaySec()
+  if days == nil then return nil end
+  -- Midnight US Eastern (or the UTC hour override): shift, then take the day
+  local shift = resetHourOverride() or easternOffsetHours(days, sec)
+  if sec < shift * 3600 then return days - 1 end
+  return days
+end
+
+local function untickDaily()
+  local n = 0
+  for _, t in ipairs(tasks) do
+    if t.daily and (t.count or 0) > 0 then
+      setCount(t, 0)
+      n = n + 1
+    end
+  end
+  if n > 0 then
+    info("Daily reset: unticked " .. n .. " daily task" .. (n == 1 and "" or "s") .. ".")
+    saveTasks()
+    redraw()
+  end
+end
+
+-- New session started: catch up on a daily reset that happened since the last one
+local function applyPendingReset()
+  if settings.resetPending == true then
+    settings.resetPending = false
+    untickDaily()
+    api.SaveSettings()
+  end
+end
+
+local function checkReset()
+  local today = currentResetDay()
+  if today == nil then return end
+  local last = tonumber(settings.lastResetDay)
+  if last ~= nil and today > last then
+    if resetMode() == "reset" then
+      untickDaily()
+    else
+      settings.resetPending = true
+    end
+  end
+  -- The Today total follows its own day marker in session.txt (shared by all your
+  -- characters), not the settings, so switching characters never zeroes it.
+  if dayKey ~= today then
+    if dayKey ~= nil then daySecs = 0 end -- new day: the daily total starts again
+    dayKey = today
+    saveSession()
+  end
+  if last == nil or today ~= last then
+    settings.lastResetDay = today
+    saveTasks()
+    saveSession()
+  end
+end
+
+local function updateTimers()
+  if win == nil then return end
+  local paused = pausedWhy ~= nil and ("  (" .. pausedWhy .. ")") or ""
+  local function set(label, key, text)
+    if lastTimerText[key] ~= text then
+      lastTimerText[key] = text
+      label:SetText(text)
+    end
+  end
+  if settings.showDay ~= false then set(win.dayLabel, "day", fmtTime(daySecs) .. paused) end
+  if settings.showSession ~= false then set(win.sessionLabel, "session", fmtTime(sessionSecs) .. paused) end
+  if settings.showTaskTimer ~= false then
+    set(win.taskLabel, "task", fmtTime(sessionSecs - lastTaskMark) .. paused)
+  end
+  if timersDirty then
+    timersDirty = false
+    local c = pausedWhy ~= nil and RED or BRIGHT
+    setColor(win.dayLabel, c)
+    setColor(win.sessionLabel, c)
+    setColor(win.taskLabel, c)
+  end
+end
+
+local function restartSession()
+  startNewSession()
+  applyPendingReset()
+  info("Session timer restarted.")
+  updateTimers()
+end
+
+local function cycleGrace()
+  local cur, nextG = graceMinutes(), GRACE_CHOICES[1]
+  for i, g in ipairs(GRACE_CHOICES) do
+    if g == cur then nextG = GRACE_CHOICES[i + 1] or GRACE_CHOICES[1] end
+  end
+  settings.graceMinutes = nextG
+  api.SaveSettings()
+  redraw()
+end
+
+local function cycleIdle()
+  local cur, nextI = idleMinutes(), IDLE_CHOICES[1]
+  for i, g in ipairs(IDLE_CHOICES) do
+    if g == cur then nextI = IDLE_CHOICES[i + 1] or IDLE_CHOICES[1] end
+  end
+  settings.idleMinutes = nextI
+  api.SaveSettings()
+  markActive()
+  redraw()
+end
+
+-- Settings that default to on (nil counts as on)
+local function toggleOnByDefault(key)
+  settings[key] = settings[key] == false
+  api.SaveSettings()
+  lastTimerText = {}
+  redraw()
+  updateTimers()
+end
+
+-- Settings that default to off
+local function toggleOffByDefault(key)
+  settings[key] = not (settings[key] == true)
+  api.SaveSettings()
+  redraw()
+end
+
+local function clickTask(i)
+  local t = tasks[i]
+  if t == nil then return end
+  if settingsOpen then
+    -- In Settings a click picks the task for renaming (again = cancel)
+    if editIndex == i then
+      cancelEdit()
+    else
+      editIndex = i
+      newIsDaily = t.daily == true
+      newTimes = t.times or 1
+      pcall(function() win.edit:SetText(t.name) end)
+    end
+    redraw()
+    return
+  end
+  -- Each click counts one more time; clicking a finished task starts it over
+  if t.done then setCount(t, 0) else setCount(t, (t.count or 0) + 1) end
+  if (t.count or 0) > 0 then
+    -- How long since the previous tick (or session start)
+    t.took = sessionSecs - lastTaskMark
+    lastTaskMark = sessionSecs
+    saveSession()
+    updateTimers()
+  else
+    t.took = nil
+  end
+  saveTasks()
+  redraw()
+end
+
+local function moveTask(i, d)
+  local j = i + d
+  if tasks[i] == nil or tasks[j] == nil then return end
+  tasks[i], tasks[j] = tasks[j], tasks[i]
+  if editIndex == i then editIndex = j elseif editIndex == j then editIndex = i end
+  saveTasks()
+  redraw()
+end
+
+local function removeTask(i)
+  if tasks[i] == nil then return end
+  table.remove(tasks, i)
+  if editIndex == i then
+    cancelEdit()
+  elseif editIndex ~= nil and editIndex > i then
+    editIndex = editIndex - 1
+  end
+  saveTasks()
+  redraw()
+end
+
+local function setAll(done)
+  for _, t in ipairs(tasks) do
+    setCount(t, done and (t.times or 1) or 0)
+  end
+  saveTasks()
+  redraw()
+end
+
+local function closeSettings()
+  if not settingsOpen then return end
+  clearFocus() -- hiding an edit box that has focus can hang the client
+  hideTip()
+  settingsOpen = false
+  cancelEdit()
+  redraw()
+end
+
+local function toggleSettings()
+  if settingsOpen then
+    closeSettings()
+    return
+  end
+  settingsOpen = true
+  if editIndex == nil then newIsDaily = true; newTimes = 1 end
+  if settings.minimized == true then settings.minimized = false end
+  redraw()
+end
+
+local function toggleMinimized()
+  closeSettings()
+  settings.minimized = not (settings.minimized == true)
+  api.SaveSettings()
+  redraw()
+end
+
+-- Window ------------------------------------------------------------------------
+
+local function enableDrag(handle, w)
+  handle:EnableDrag(true)
+  handle:SetHandler("OnDragStart", function()
+    if settings.locked == true then return end
+    w:StartMoving()
+    api.Cursor:ClearCursor()
+    api.Cursor:SetCursorImage(CURSOR_PATH.MOVE, 0, 0)
+  end)
+  handle:SetHandler("OnDragStop", function()
+    if settings.locked == true then return end
+    w:StopMovingOrSizing()
+    api.Cursor:ClearCursor()
+    local ok, x, y = pcall(function() return w:GetOffset() end)
+    if ok and x ~= nil then
+      settings.posX, settings.posY = x, y
+      api.SaveSettings()
+    end
+  end)
+end
+
+local function createEdit(parent, id, width)
+  local edit
+  pcall(function()
+    if W_CTRL ~= nil and W_CTRL.CreateEdit ~= nil then
+      edit = W_CTRL.CreateEdit(id, parent)
+    else
+      edit = api.Interface:CreateWidget("edit", id, parent)
+    end
+  end)
+  if edit == nil then return nil end
+  pcall(function() edit:SetExtent(width, 24) end)
+  pcall(function() edit:SetMaxTextLength(MAX_NAME) end)
+  pcall(function() edit:CreateGuideText("Task name", ALIGN_LEFT) end)
+  pcall(function() edit:UseSelectAllWhenFocused(false) end)
+  -- Enter submits too, if this client sends the event
+  pcall(function()
+    edit:SetHandler("OnEnterPressed", function()
+      local ok, err = pcall(submitTask)
+      if not ok then reportError("enter", err) end
+    end)
+  end)
+  pcall(function() edit:Show(true) end)
+  return edit
+end
+
+local function createSettings(w)
+  -- The game's own window (title bar, close button, Esc closes it) like the Timers
+  -- addon; our dark panel if that isn't available.
+  local TOP = 44
+  local height = TOP + 456
+  local okNative, p = pcall(function()
+    local x = api.Interface:CreateWindow("taskmasterSettings", "Taskmaster", PANEL_W, height)
+    pcall(function() x:SetTitle("Taskmaster") end)
+    pcall(function() x:SetCloseOnEscape(true) end)
+    return x
+  end)
+  if okNative and p ~= nil then
+    P = NATIVE_P
+    -- The window's own close button and Esc hide it: keep our state in step
+    pcall(function()
+      p:SetHandler("OnHide", function()
+        if panelShown then
+          panelShown = false
+          if settingsOpen then
+            local ok2, err2 = pcall(closeSettings)
+            if not ok2 then reportError("settings", err2) end
+          end
+        end
+      end)
+    end)
+  else
+    TOP = 34
+    height = TOP + 456
+    p = api.Interface:CreateEmptyWindow("taskmasterSettings")
+    p:SetExtent(PANEL_W, height)
+    createBackground(p)
+    local t = addLabel(p, "taskmasterSetTitle", 14, 10, PANEL_W - 60, 16)
+    t:SetText("TASKMASTER SETTINGS")
+    setColor(t, GOLD)
+    local close = iconButton(p, "taskmasterSetClose", skin(BUTTON_BASIC, "WINDOW_SMALL_CLOSE"), nil,
+      closeSettings, "[x]", GOLD)
+    pcall(function()
+      close:RemoveAllAnchors()
+      close:AddAnchor("TOPRIGHT", p, -5, 5)
+    end)
+  end
+  panel = p
+
+  local function lbl(id, x, y, width, text, color, onClick, tip)
+    local l = addLabel(p, id, x, y, width, 18, onClick)
+    pcall(function() l.style:SetShadow(P.shadow) end)
+    if text ~= nil then l:SetText(text) end
+    setColor(l, color or P.text)
+    if tip ~= nil then hook(l, tip, false) end
+    return l
+  end
+  local function check(id, x, y, width, onClick, tip)
+    local l = lbl(id, x, y, width, nil, P.text, onClick, tip)
+    makeCheckable(l)
+    return l
+  end
+  local function heading(id, y, text)
+    local l = lbl(id, 16, y, PANEL_W - 32, text, P.head)
+    pcall(function() l.style:SetFontSize(FONT_SIZE.LARGE) end)
+    -- thin rule under each heading
+    pcall(function()
+      local r = p:CreateColorDrawable(P.head[1], P.head[2], P.head[3], 0.35, "artwork")
+      r:AddAnchor("TOPLEFT", p, 16, y + 20)
+      r:SetExtent(PANEL_W - 32, 1)
+    end)
+  end
+
+  local y = TOP
+  heading("taskmasterSetTasks", y, "Tasks")
+  w.addHint = lbl("taskmasterSetAdd", 16, y + 26, PANEL_W - 32, "Add a task")
+  w.edit = createEdit(p, "taskmasterEdit", PANEL_W - 122)
+  if w.edit ~= nil then
+    pcall(function() w.edit:AddAnchor("TOPLEFT", p, 16, y + 46) end)
+  else
+    reportError("edit box", "couldn't create the text box, so tasks can't be added")
+  end
+  w.addButton = addButton(p, "taskmasterAdd", PANEL_W - 98, y + 44, 82, "Add", submitTask)
+  w.dailyBox = check("taskmasterDailyBox", 16, y + 76, PANEL_W - 32, function()
+    newIsDaily = not newIsDaily
+    redraw()
+  end, "Daily tasks untick themselves at the daily reset")
+  w.modeBox = lbl("taskmasterResetMode", 38, y + 96, PANEL_W - 54, nil, P.link, function()
+    settings.resetMode = (resetMode() == "reset") and "session" or "reset"
+    api.SaveSettings()
+    redraw()
+  end, "Click to switch")
+  w.timesBox = lbl("taskmasterTimes", 16, y + 118, PANEL_W - 32, nil, P.link, function()
+    newTimes = newTimes % MAX_TIMES + 1
+    redraw()
+  end, "For tasks you do more than once. Each click in the list counts one. Click to change")
+  lbl("taskmasterSetHint1", 16, y + 140, PANEL_W - 32, "Click a task in the list to edit it.")
+  lbl("taskmasterSetHint2", 16, y + 158, PANEL_W - 32, "Use the arrows to reorder, x to remove.")
+
+  y = y + 188
+  heading("taskmasterSetTimers", y, "Timers")
+  w.showDayBox = check("taskmasterShowDay", 16, y + 26, 80, function() toggleOnByDefault("showDay") end,
+    "Play time today, all sessions")
+  w.showSessionBox = check("taskmasterShowSession", 100, y + 26, 92, function() toggleOnByDefault("showSession") end,
+    "This play session")
+  w.showTaskBox = check("taskmasterShowTask", 16, y + 46, 180, function() toggleOnByDefault("showTaskTimer") end,
+    "Time since you last ticked a task")
+  w.graceBox = lbl("taskmasterGrace", 16, y + 68, PANEL_W - 32, nil, P.link, cycleGrace,
+    "Offline this long or less keeps the session going. Click to change")
+  w.idleBox = lbl("taskmasterIdle", 16, y + 88, PANEL_W - 32, nil, P.link, cycleIdle,
+    "Timers pause after this long without moving, clicking or casting. Click to change")
+  w.chatBox = check("taskmasterChat", 16, y + 108, PANEL_W - 32, function() toggleOffByDefault("chatPause") end,
+    "Post a chat line when timers pause or resume")
+
+  y = y + 138
+  heading("taskmasterSetWindow", y, "Window")
+  w.lockBox = check("taskmasterLock", 16, y + 26, PANEL_W - 32, function() toggleOffByDefault("locked") end,
+    "Stops the window from being dragged")
+  w.sizeBox = lbl("taskmasterSize", 16, y + 48, PANEL_W - 32, nil, P.link, function()
+    local steps = { 85, 100, 115, 130, 150 }
+    local cur, nextV = settings.uiScale or 100, 100
+    for i, v in ipairs(steps) do
+      if v == cur then nextV = steps[i % #steps + 1] end
+    end
+    settings.uiScale = nextV
+    api.SaveSettings()
+    redraw()
+  end, "Makes the whole window and its text bigger or smaller. Click to change")
+
+  -- Click-to-set bars: 10 blocks for 10 %..100 %
+  w.sliders = {}
+  local function slider(id, yy, text, key, tip)
+    lbl(id .. "Name", 16, yy, 84, text, P.text, nil, tip)
+    local sl = { key = key, segs = {} }
+    for i = 1, 10 do
+      local seg = addLabel(p, id .. "Seg" .. i, 104 + (i - 1) * 14, yy + 3, 12, 12, function()
+        local v = i * 10
+        -- first block again = fully clear (not for Mouse-over, so the window can't vanish)
+        if i == 1 and pct(key) == 10 and key ~= "hoverOpacity" then v = 0 end
+        settings[key] = v
+        api.SaveSettings()
+        redraw()
+      end)
+      local ok, d = pcall(function()
+        local c = seg:CreateColorDrawable(0.25, 0.23, 0.20, 0.9, "background")
+        c:AddAnchor("TOPLEFT", seg, 0, 0)
+        c:AddAnchor("BOTTOMRIGHT", seg, 0, 0)
+        return c
+      end)
+      if ok and d ~= nil then sl.segs[i] = d end
+    end
+    sl.value = lbl(id .. "Value", 250, yy, 40, nil, P.link)
+    w.sliders[#w.sliders + 1] = sl
+  end
+  slider("taskmasterOpacity", y + 72, "Background", "opacity",
+    "Background opacity. Click the first block twice for 0%")
+  slider("taskmasterHoverOpacity", y + 94, "Mouse-over", "hoverOpacity",
+    "Background opacity while the mouse is over the window")
+
+  p:AddAnchor("TOPRIGHT", w, "TOPLEFT", -6, 0)
+  p:Show(false)
+  panelShown = false
+end
+
+local function createWindow()
+  local w = api.Interface:CreateEmptyWindow("taskmasterWindow")
+  w:SetExtent(WIN_W, 200)
+  win = w
+  createBackground(w)
+  tooltip = createTooltip()
+
+  local function main(widget, tip)
+    hook(widget, tip, true)
+    return widget
+  end
+
+  -- Clock icon + title (drag the title to move the window)
+  pcall(function()
+    local icon = w:CreateChildWidget("label", "taskmasterClock", 0, true)
+    icon:AddAnchor("TOPLEFT", w, 8, 6)
+    icon:SetExtent(24, 24)
+    local tex = icon:CreateImageDrawable(TEXTURE_PATH.HUD, "background")
+    tex:SetTextureInfo("clock")
+    tex:SetExtent(24, 24)
+    tex:AddAnchor("TOPLEFT", icon, 0, 0)
+    w.clock = icon
+  end)
+  w.title = addLabel(w, "taskmasterTitle", w.clock and 36 or 12, 10, 150, 18)
+  pcall(function() w.title.style:SetFontSize(FONT_SIZE.LARGE) end)
+  enableDrag(w.title, w)
+  main(w.title, function()
+    return settings.locked == true and "Window locked (unlock in Settings)" or "Shift+click to drag"
+  end)
+
+  -- Cog (the Timers addon's BUTTON_CONTENTS.APPELLATION skin) and minimize icon
+  w.cog = iconButton(w, "taskmasterCog", skin(BUTTON_CONTENTS, "APPELLATION"), nil, toggleSettings, "[O]", GOLD)
+  pcall(function()
+    w.cog:RemoveAllAnchors()
+    w.cog:AddAnchor("TOPRIGHT", w, -34, 6)
+  end)
+  main(w.cog, "Settings: add, rename, reorder or remove tasks")
+
+  local okMin = pcall(function()
+    local b = w:CreateChildWidget("button", "taskmasterMinIcon", 0, true)
+    b:SetExtent(16, 18)
+    b:AddAnchor("TOPRIGHT", w, -10, 9)
+    local function icon(yy)
+      local t = b:CreateImageDrawable(TEXTURE_PATH.HUD, "background")
+      t:SetTexture(TEXTURE_PATH.HUD)
+      t:SetCoords(754, yy, 26, 28)
+      t:AddAnchor("TOPLEFT", b, 0, 0)
+      t:SetExtent(16, 18)
+      return t
+    end
+    w.minIcon = icon(121)
+    w.maxIcon = icon(94)
+    w.maxIcon:Show(false)
+    b:Show(true)
+    onClickSafe(b, "minimize", toggleMinimized)
+    w.minButton = b
+  end)
+  if not okMin then
+    w.minIcon, w.maxIcon = nil, nil
+    w.minButton = addLabel(w, "taskmasterMin", WIN_W - 34, 10, 24, 18, toggleMinimized)
+    setColor(w.minButton, GOLD)
+  end
+  main(w.minButton, "Minimize / restore")
+
+  -- Progress bar under the title
+  pcall(function()
+    w.barTrack = w:CreateColorDrawable(0.25, 0.23, 0.20, 0.9, "artwork")
+    w.barTrack:AddAnchor("TOPLEFT", w, 12, 34)
+    w.barTrack:SetExtent(WIN_W - 24, 3)
+    w.barFill = w:CreateColorDrawable(GOLD[1], GOLD[2], GOLD[3], 0.95, "overlay")
+    w.barFill:AddAnchor("TOPLEFT", w, 12, 34)
+    w.barFill:SetExtent(1, 3)
+  end)
+
+  -- Timer names (gold) and values (bright) in two columns
+  local function timerName(id, text, tip)
+    local l = addLabel(w, id, 12, LIST_TOP, VALUE_X - 16, 18)
+    l:SetText(text)
+    setColor(l, GOLD)
+    return main(l, tip)
+  end
+  w.dayName = timerName("taskmasterDayName", "Today", "Play time today, across all sessions")
+  w.sessionName = timerName("taskmasterSessionName", "Session",
+    "This session. Survives character switches and short disconnects")
+  w.taskName = timerName("taskmasterSinceName", "Since last task", "Time since you last ticked a task")
+  w.dayLabel = main(addLabel(w, "taskmasterDay", VALUE_X, LIST_TOP, 150, 18))
+  w.sessionLabel = main(addLabel(w, "taskmasterSession", VALUE_X, LIST_TOP, 120, 18))
+  w.taskLabel = main(addLabel(w, "taskmasterSince", VALUE_X, LIST_TOP, 150, 18))
+  w.sessionRestart = iconButton(w, "taskmasterRestart", skin(BUTTON_BASIC, "RESET"), { 18, 18 },
+    restartSession, "restart", RED)
+  main(w.sessionRestart, "Start a new session")
+
+  -- Divider between timers and tasks
+  pcall(function()
+    local d = w:CreateChildWidget("label", "taskmasterDivider", 0, true)
+    d:SetExtent(WIN_W - 24, 1)
+    local c = d:CreateColorDrawable(GOLD[1], GOLD[2], GOLD[3], 0.35, "background")
+    c:AddAnchor("TOPLEFT", d, 0, 0)
+    c:AddAnchor("BOTTOMRIGHT", d, 0, 0)
+    w.divider = d
+  end)
+
+  w.allBox = main(addLabel(w, "taskmasterAllBox", 12, LIST_TOP, 160, 18, function()
+    setAll(doneCount() < #tasks)
+  end), function()
+    return doneCount() < #tasks and "Tick all tasks" or "Untick all tasks"
+  end)
+  makeCheckable(w.allBox)
+
+  w.rows = {}
+  for i = 1, MAX_TASKS do
+    local idx = i
+    local row = {}
+    row.check = main(addLabel(w, "taskmasterTask" .. i, 12, LIST_TOP, WIN_W - 90, 18,
+      function() clickTask(idx) end))
+    makeCheckable(row.check)
+    pcall(function() row.check.style:SetEllipsis(true) end) -- long names end in "..."
+    row.took = main(addLabel(w, "taskmasterTook" .. i, WIN_W - 64, LIST_TOP, 52, 18),
+      "Time this task took")
+    pcall(function() row.took.style:SetAlign(ALIGN.RIGHT) end)
+    setColor(row.took, DIM)
+    row.up = main(iconButton(w, "taskmasterUp" .. i, skin(BUTTON_BASIC, "SLIDER_UP"), { 16, 16 },
+      function() moveTask(idx, -1) end, "^", GOLD), "Move up")
+    row.down = main(iconButton(w, "taskmasterDown" .. i, skin(BUTTON_BASIC, "SLIDER_DOWN"), { 16, 16 },
+      function() moveTask(idx, 1) end, "v", GOLD), "Move down")
+    row.remove = main(iconButton(w, "taskmasterRemove" .. i, skin(BUTTON_BASIC, "REMOVE"), { 18, 18 },
+      function() removeTask(idx) end, "x", RED), "Remove task")
+    for _, part in ipairs({ row.up, row.down, row.remove }) do part:Show(false) end
+    w.rows[i] = row
+  end
+
+  w.empty = addLabel(w, "taskmasterEmpty", 12, LIST_TOP, WIN_W - 24, 18)
+  w.empty:SetText("No tasks yet. Click the cog to add some.")
+  setColor(w.empty, DIM)
+  main(w.empty)
+  hook(w, nil, true)
+
+  createSettings(w)
+
+  pcall(function() w:RemoveAllAnchors() end)
+  if settings.posX ~= nil and settings.posY ~= nil then
+    w:AddAnchor("TOPLEFT", "UIParent", settings.posX, settings.posY)
+  else
+    w:AddAnchor("TOPRIGHT", "UIParent", -260, 220)
+  end
+  w:Show(true)
+  return w
+end
+
+local function onUpdate(_, dt)
+  dt = dt or 0
+  clockSecs = clockSecs + dt / 1000
+  if pausedWhy == nil then
+    sessionSecs = sessionSecs + dt / 1000
+    daySecs = daySecs + dt / 1000
+  end
+  sinceHover = sinceHover + dt
+  if sinceHover >= HOVER_CHECK_MS then
+    sinceHover = 0
+    pcall(updateHover)
+  end
+  sinceTick = sinceTick + dt
+  if sinceTick >= TICK_MS then
+    sinceTick = 0
+    local okA, errA = pcall(updatePause)
+    if not okA then reportError("away check", errA) end
+    local okT, errT = pcall(updateTimers)
+    if not okT then reportError("timers", errT) end
+  end
+  sinceSave = sinceSave + dt
+  if sinceSave >= SAVE_EVERY_MS then
+    sinceSave = 0
+    pcall(saveSession) -- so a crash only loses the last few seconds
+  end
+  sinceResetCheck = sinceResetCheck + dt
+  if sinceResetCheck >= RESET_CHECK_MS then
+    sinceResetCheck = 0
+    local ok2, err2 = pcall(checkReset)
+    if not ok2 then reportError("reset", err2) end
+  end
+end
+
+-- First run after a rename: copy tasks and settings from the addon's old name
+local function OnLoad()
+  settings = api.GetSettings(SETTINGS_ID)
+  -- Fresh activity state on every login / character switch
+  pausedWhy, lastPos, lastActivity = nil, nil, clockSecs
+  loadTasks()
+  local file = readSessionFile()
+  daySecs = tonumber(file.daySecs) or 0
+  dayKey = tonumber(file.day)
+  local today = currentResetDay()
+  if today ~= nil and dayKey ~= nil and today ~= dayKey then
+    daySecs = 0 -- a new day since the last save
+  end
+  if today ~= nil then dayKey = today end
+  -- If session.txt was written before but can't be read back, say so once
+  if file.sessionSecs == nil and settings.sessionFileOK == true then
+    reportError("session file", "couldn't read " .. SESSION_FILE .. ", so Today and Session restarted")
+  end
+  local resumed = resumeOrStartSession(file)
+  local ok, err = pcall(createWindow)
+  if not ok then
+    reportError("window", err)
+    return
+  end
+  local okC, errC = pcall(checkReset)
+  if not okC then reportError("reset", errC) end
+  if not resumed then pcall(applyPendingReset) end
+  win:SetHandler("OnUpdate", onUpdate)
+  win:SetHandler("OnEvent", function() markActive() end)
+  for _, e in ipairs(ACTIVITY_EVENTS) do
+    pcall(function() win:RegisterEvent(e) end)
+  end
+  local okR, errR = pcall(redraw)
+  if not okR then reportError("redraw", errR) end
+  pcall(updateTimers)
+  -- One chat line per play session, not on every character switch or reload
+  if not resumed then
+    info("Loaded. " .. doneCount() .. "/" .. #tasks .. " tasks done.")
+  end
+  if nowDaySec() == nil then
+    reportError("session", "the game clock isn't readable (" .. type(lastClockRaw) .. ": "
+      .. tostring(lastClockRaw) .. "), so the session restarts on every login")
+  end
+end
+
+local function OnUnload()
+  clearFocus()
+  if settings ~= nil then
+    pcall(saveSession)
+    api.SaveSettings()
+  end
+  for _, x in ipairs({ tooltip, panel, win }) do
+    if x ~= nil then
+      pcall(function() x:Show(false) end)
+      pcall(function() api.Interface:Free(x) end)
+    end
+  end
+  win, panel, tooltip, settingsOpen, panelShown, editIndex = nil, nil, nil, false, false, nil
+  lastBgAlpha, lastTimerText, timersDirty = nil, {}, true
+end
+
+taskmaster_addon.OnLoad = OnLoad
+taskmaster_addon.OnUnload = OnUnload
+
+return taskmaster_addon
