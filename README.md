@@ -41,6 +41,7 @@ Back to chorin'!
 **Window**
 - **Lock window position.**
 - **Size**: 85%, 100%, 115%, 130% or 150% for the whole window and its text.
+- **Text backing** (off, light or strong, default light) puts dark strips behind the text so it stays readable when the background is see-through.
 - **Background** and **Mouse-over** opacity: click a block for 10% to 100%. Click Background's first block twice for 0% (text only). Mouse-over can't go below 10%.
 
 ## Install

@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.0.0",
+  version = "1.1.0",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -58,6 +58,7 @@ local ACTIVITY_EVENTS = { "MOUSE_DOWN", "SPELLCAST_START", "SPELLCAST_SUCCEEDED"
 local GOLD = { 0.86, 0.69, 0.33 }
 local DIM = { 0.72, 0.70, 0.66 }
 local DONE = { 0.45, 0.80, 0.45 }
+local FADED = { 0.50, 0.49, 0.46 } -- finished tasks: greyed so open ones stand out
 local RED = { 0.90, 0.35, 0.30 }
 local BRIGHT = { 0.97, 0.95, 0.90 }
 local VALUE_X = 120 -- timer values line up in a column here
@@ -535,9 +536,35 @@ local function pct(key)
 end
 
 local lastBgAlpha = nil
+-- Text backing: a dark strip behind each line of text, so it stays readable over
+-- bright scenery when the background is see-through. Off / Light / Strong.
+local BACKING_LEVELS = { off = 0, light = 0.35, strong = 0.6 }
+local function backingKey()
+  local k = settings.textBacking
+  if BACKING_LEVELS[k] == nil then return "light" end
+  return k
+end
+local function addBacking(w, label)
+  pcall(function()
+    local d = label:CreateColorDrawable(0, 0, 0, 0, "background")
+    d:AddAnchor("TOPLEFT", label, "TOPLEFT", -4, 0)
+    d:AddAnchor("BOTTOMRIGHT", label, "BOTTOMLEFT", WIN_W - 16, 0)
+    w.backings[#w.backings + 1] = d
+  end)
+end
+
+local lastBacking = nil
 local function applyBackground()
   if win == nil then return end
   local v = ((hovered or settingsOpen) and pct("hoverOpacity") or pct("opacity")) / 100
+  -- strips fade out as the background itself gets darker
+  local b = math.max(0, BACKING_LEVELS[backingKey()] - v * 0.6)
+  if b ~= lastBacking then
+    lastBacking = b
+    for _, d in ipairs(win.backings or {}) do
+      pcall(function() d:SetColor(0, 0, 0, b) end)
+    end
+  end
   if v == lastBgAlpha then return end
   lastBgAlpha = v
   for _, p in ipairs(win.bgParts) do
@@ -677,7 +704,7 @@ local function redraw()
   local done = doneCount()
 
   win.title:SetText("MY TASKS   " .. done .. "/" .. count)
-  setColor(win.title, (count > 0 and done == count) and DONE or GOLD)
+  setColor(win.title, GOLD)
   if win.minIcon ~= nil then
     pcall(function()
       win.minIcon:Show(not minimized)
@@ -726,7 +753,7 @@ local function redraw()
   place(win.allBox, 12, y, showList and count > 0)
   if count > 0 then
     setCheck(win.allBox, (done == count) or (done > 0 and "part"), "All")
-    setColor(win.allBox, done == count and DONE or GOLD)
+    setColor(win.allBox, done == count and FADED or GOLD)
     if showList then y = y + ROW_H end
   end
 
@@ -747,7 +774,7 @@ local function redraw()
       if times > 1 then label = label .. "  " .. (t.count or 0) .. "/" .. times end
       if editing and t.daily then label = label .. "  (daily)" end
       setCheck(row.check, t.done or ((t.count or 0) > 0 and "part"), label)
-      local c = (editing and editIndex == i) and GOLD or (t.done and DONE or DIM)
+      local c = (editing and editIndex == i) and GOLD or (t.done and FADED or BRIGHT)
       setColor(row.check, c)
       if t.took ~= nil and (t.count or 0) > 0 then row.took:SetText(shortTime(t.took)) end
     end
@@ -787,6 +814,8 @@ local function redraw()
         setButtonText(win.addButton, "Add")
       end
       win.sizeBox:SetText("Size: " .. (settings.uiScale or 100) .. "%")
+      local bk = backingKey()
+      win.backingBox:SetText("Text backing: " .. (bk == "off" and "off" or bk == "light" and "light" or "strong"))
       for _, sl in ipairs(win.sliders) do
         local v = pct(sl.key)
         if sl.lastV ~= v then
@@ -1147,7 +1176,7 @@ local function createSettings(w)
   -- The game's own window (title bar, close button, Esc closes it) like the Timers
   -- addon; our dark panel if that isn't available.
   local TOP = 44
-  local height = TOP + 456
+  local height = TOP + 478
   local okNative, p = pcall(function()
     local x = api.Interface:CreateWindow("taskmasterSettings", "Taskmaster", PANEL_W, height)
     pcall(function() x:SetTitle("Taskmaster") end)
@@ -1170,7 +1199,7 @@ local function createSettings(w)
     end)
   else
     TOP = 34
-    height = TOP + 456
+    height = TOP + 478
     p = api.Interface:CreateEmptyWindow("taskmasterSettings")
     p:SetExtent(PANEL_W, height)
     createBackground(p)
@@ -1265,6 +1294,12 @@ local function createSettings(w)
     api.SaveSettings()
     redraw()
   end, "Makes the whole window and its text bigger or smaller. Click to change")
+  w.backingBox = lbl("taskmasterBacking", 16, y + 68, PANEL_W - 32, nil, P.link, function()
+    local order = { off = "light", light = "strong", strong = "off" }
+    settings.textBacking = order[backingKey()]
+    api.SaveSettings()
+    redraw()
+  end, "Dark strips behind the text, for see-through backgrounds. Click to change")
 
   -- Click-to-set bars: 10 blocks for 10 %..100 %
   w.sliders = {}
@@ -1291,9 +1326,9 @@ local function createSettings(w)
     sl.value = lbl(id .. "Value", 250, yy, 40, nil, P.link)
     w.sliders[#w.sliders + 1] = sl
   end
-  slider("taskmasterOpacity", y + 72, "Background", "opacity",
+  slider("taskmasterOpacity", y + 94, "Background", "opacity",
     "Background opacity. Click the first block twice for 0%")
-  slider("taskmasterHoverOpacity", y + 94, "Mouse-over", "hoverOpacity",
+  slider("taskmasterHoverOpacity", y + 116, "Mouse-over", "hoverOpacity",
     "Background opacity while the mouse is over the window")
 
   p:AddAnchor("TOPRIGHT", w, "TOPLEFT", -6, 0)
@@ -1305,6 +1340,7 @@ local function createWindow()
   local w = api.Interface:CreateEmptyWindow("taskmasterWindow")
   w:SetExtent(WIN_W, 200)
   win = w
+  w.backings = {}
   createBackground(w)
   tooltip = createTooltip()
 
@@ -1380,6 +1416,7 @@ local function createWindow()
     local l = addLabel(w, id, 12, LIST_TOP, VALUE_X - 16, 18)
     l:SetText(text)
     setColor(l, GOLD)
+    addBacking(w, l)
     return main(l, tip)
   end
   w.dayName = timerName("taskmasterDayName", "Today", "Play time today, across all sessions")
@@ -1409,6 +1446,7 @@ local function createWindow()
     return doneCount() < #tasks and "Tick all tasks" or "Untick all tasks"
   end)
   makeCheckable(w.allBox)
+  addBacking(w, w.allBox)
 
   w.rows = {}
   for i = 1, MAX_TASKS do
@@ -1417,6 +1455,7 @@ local function createWindow()
     row.check = main(addLabel(w, "taskmasterTask" .. i, 12, LIST_TOP, WIN_W - 90, 18,
       function() clickTask(idx) end))
     makeCheckable(row.check)
+    addBacking(w, row.check)
     pcall(function() row.check.style:SetEllipsis(true) end) -- long names end in "..."
     row.took = main(addLabel(w, "taskmasterTook" .. i, WIN_W - 64, LIST_TOP, 52, 18),
       "Time this task took")
@@ -1433,6 +1472,7 @@ local function createWindow()
   end
 
   w.empty = addLabel(w, "taskmasterEmpty", 12, LIST_TOP, WIN_W - 24, 18)
+  addBacking(w, w.empty)
   w.empty:SetText("No tasks yet. Click the cog to add some.")
   setColor(w.empty, DIM)
   main(w.empty)
