@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.5",
+  version = "1.5.6",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -980,8 +980,17 @@ end
 -- Resizes the window while keeping its top-right corner (where the minimize
 -- button is) in the same place on screen. Size scales the window around its
 -- centre, so the shift is corrected for that too.
+local winRightTarget = nil -- screen x the window's right edge should stay at
+local winFixTries = 0
 local function setWindowSize(w, h)
   local oldW, oldH = win.curW, win.curH
+  if oldW ~= nil and oldW ~= w and settings.posX ~= nil then
+    pcall(function()
+      local ex = win:GetEffectiveOffset()
+      local ew = win:GetEffectiveExtent()
+      if ex ~= nil and ew ~= nil then winRightTarget, winFixTries = ex + ew, 4 end
+    end)
+  end
   win.curW, win.curH = w, h
   win:SetExtent(w, h)
   if oldW == nil or (oldW == w and oldH == h) then return end
@@ -2000,6 +2009,26 @@ local function createWindow()
   return w
 end
 
+-- After a width change, measure where the right edge really landed and nudge it
+-- back (the first guess can be a pixel or two off at Size other than 100%)
+local function fixWindowRight()
+  local ex = win:GetEffectiveOffset()
+  local ew = win:GetEffectiveExtent()
+  if ex == nil or ew == nil or ew <= 0 or win.curW == nil or settings.posX == nil then
+    winFixTries = 0
+    return
+  end
+  local dx = winRightTarget - (ex + ew)
+  if math.abs(dx) < 0.5 then
+    winFixTries = 0
+    return
+  end
+  settings.posX = settings.posX + dx / (ew / win.curW)
+  win:RemoveAllAnchors()
+  win:AddAnchor("TOPLEFT", "UIParent", settings.posX, settings.posY)
+  api.SaveSettings()
+end
+
 -- One nudge per frame until the Settings window lines up with the task window
 local function fixPanelPosition()
   local wx, wy = win:GetEffectiveOffset()
@@ -2026,6 +2055,10 @@ end
 
 local function onUpdate(_, dt)
   dt = dt or 0
+  if winFixTries > 0 and winRightTarget ~= nil then
+    winFixTries = winFixTries - 1
+    if not pcall(fixWindowRight) then winFixTries = 0 end
+  end
   if panelFixTries > 0 and settingsOpen and panel ~= nil then
     panelFixTries = panelFixTries - 1
     if not pcall(fixPanelPosition) then panelFixTries = 0 end
