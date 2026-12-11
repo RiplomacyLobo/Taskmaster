@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.3",
+  version = "1.5.4",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -985,15 +985,11 @@ local function setWindowSize(w, h)
   win.curW, win.curH = w, h
   win:SetExtent(w, h)
   if oldW == nil or (oldW == w and oldH == h) then return end
+  -- Not moved yet: the default spot is anchored by its top-right corner already
   local x, y = settings.posX, settings.posY
-  if x == nil or y == nil then
-    local ok, ox, oy = pcall(function() return win:GetOffset() end)
-    if not ok or ox == nil or oy == nil then return end
-    x, y = ox, oy
-  end
+  if x == nil or y == nil or oldW == w then return end
   local sc = (settings.uiScale or 100) / 100
   x = x + (oldW - w) * (1 + sc) / 2
-  y = y - (oldH - h) * (1 - sc) / 2
   settings.posX, settings.posY = x, y
   pcall(function()
     win:RemoveAllAnchors()
@@ -1846,7 +1842,7 @@ local function createWindow()
   -- Clock icon + title (drag the title to move the window)
   pcall(function()
     local icon = w:CreateChildWidget("label", "taskmasterClock", 0, true)
-    icon:AddAnchor("TOPLEFT", w, 8, 6)
+    icon:AddAnchor("TOPLEFT", w, 8, 7)
     icon:SetExtent(24, 24)
     local tex = icon:CreateImageDrawable(TEXTURE_PATH.HUD, "background")
     tex:SetTextureInfo("clock")
