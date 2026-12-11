@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.6.2",
+  version = "1.6.3",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -866,7 +866,7 @@ end
 local enteredByEvent = false
 -- Added to the title bar tooltips, since Shift+drag works on all of them
 local function dragHint()
-  return settings.locked == true and "" or "  (Shift+drag to move)"
+  return settings.locked == true and "" or "  (Shift+click to drag)"
 end
 
 local function hook(widget, tip, partOfMain)
@@ -2004,7 +2004,7 @@ local function createWindow()
   pcall(function() w.title.style:SetFontSize(FONT_SIZE.LARGE) end)
   enableDrag(w.title, w)
   main(w.title, function()
-    return settings.locked == true and "Window locked (unlock in Settings)" or "Shift+drag to move"
+    return settings.locked == true and "Window locked (unlock in Settings)" or "Shift+click to drag"
   end)
 
   -- Compact timers in the title bar (Settings > Timers > Show in the title bar)
@@ -2137,7 +2137,7 @@ local function createWindow()
   main(w.empty)
   -- the empty parts of the window (corners, around the list) say how to move it
   hook(w, function()
-    return settings.locked == true and "Window locked (unlock in Settings)" or "Shift+drag to move"
+    return settings.locked == true and "Window locked (unlock in Settings)" or "Shift+click to drag"
   end, true)
 
   createSettings(w)
