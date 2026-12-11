@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.6.6",
+  version = "1.6.7",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -834,12 +834,17 @@ local function createTooltip()
     bg:SetCoords(733, 169, 14, 15)
     bg:SetInset(7, 7, 6, 7)
   end)
-  t.text = t:CreateChildWidget("label", "taskmasterTooltipText", 0, true)
-  t.text:AddAnchor("CENTER", t, 0, 0)
-  pcall(function() t.text:SetAutoResize(true) end)
-  t.text:SetHeight(16)
-  t.text.style:SetAlign(ALIGN.LEFT)
-  ApplyTextColor(t.text, FONT_COLOR.WHITE)
+  t.lines = {}
+  for i = 1, 8 do
+    local l = t:CreateChildWidget("label", "taskmasterTooltipText" .. (i == 1 and "" or i), 0, true)
+    l:AddAnchor("TOPLEFT", t, 10, 6 + (i - 1) * 16)
+    pcall(function() l:SetAutoResize(true) end)
+    l:SetHeight(16)
+    l.style:SetAlign(ALIGN.LEFT)
+    ApplyTextColor(l, FONT_COLOR.WHITE)
+    t.lines[i] = l
+  end
+  t.text = t.lines[1]
   t:Show(false)
   return t
 end
@@ -847,9 +852,23 @@ end
 local function showTip(widget, text)
   if tooltip == nil or text == nil then return end
   pcall(function()
-    tooltip.text:SetText(text)
-    local w = tonumber(tooltip.text:GetWidth()) or (#text * 6)
-    tooltip:SetExtent(w + 20, 28)
+    -- one label per line, so tooltips can list several things
+    local parts = {}
+    for line in (text .. "\n"):gmatch("(.-)\n") do
+      if #parts < #tooltip.lines then parts[#parts + 1] = line end
+    end
+    local w = 0
+    for i, l in ipairs(tooltip.lines) do
+      local line = parts[i]
+      l:Show(line ~= nil)
+      if line ~= nil then
+        l:SetText(line)
+        local ok, lw = pcall(function() return l.style:GetTextWidth(line) end)
+        if not (ok and type(lw) == "number" and lw > 0) then lw = tonumber(l:GetWidth()) or (#line * 6) end
+        if lw > w then w = lw end
+      end
+    end
+    tooltip:SetExtent(w + 20, #parts * 16 + 12)
     tooltip:RemoveAllAnchors()
     tooltip:AddAnchor("BOTTOMLEFT", widget, "TOPLEFT", 0, -4)
     tooltip:Show(true)
@@ -2125,7 +2144,15 @@ local function createWindow()
   for i = 1, MAX_TASKS do
     local row = {}
     row.check = main(addLabel(w, "taskmasterTask" .. i, 12, LIST_TOP, WIN_W - 90, 18,
-      function() if row.ti then clickTask(row.ti) end end))
+      function() if row.ti then clickTask(row.ti) end end), function()
+        local t = row.ti and tasks[row.ti]
+        if t == nil or t.quest == nil or #t.quest == 0 then return nil end
+        local out = {}
+        for _, id in ipairs(t.quest) do
+          out[#out + 1] = knownTitle(id) .. ":  " .. (questDone(id) and "Done" or "0/1")
+        end
+        return table.concat(out, "\n")
+      end)
     makeCheckable(row.check)
     addBacking(w, row.check)
     pcall(function() row.check.style:SetEllipsis(true) end) -- long names end in "..."
