@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.2.1",
+  version = "1.2.2",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1279,11 +1279,27 @@ local function clickTask(i)
 end
 
 -- Linked daily quests: tick the task once the game says the quest is done today
+-- A task without a link counts any known quest whose name starts with the task's
+-- name: "Family Quest" covers "Family Quest: Local Stew", "...: Pumpkins" and so on.
+local function prefixQuestDone(name)
+  local n = string.lower(trim(name or ""))
+  if #n < 4 then return false end
+  for _, q in ipairs(knownQuests) do
+    local title = string.lower(q.title)
+    if title ~= n and string.sub(title, 1, #n) == n then
+      local nextChar = string.sub(title, #n + 1, #n + 1)
+      if nextChar == ":" and questDone(q.id) then return true end
+    end
+  end
+  return false
+end
+
 local function checkQuests()
   local changed = false
   for _, t in ipairs(tasks) do
-    if t.quest ~= nil and not t.done then
-      if questDone(t.quest) then
+    if not t.done and ((t.quest ~= nil and questDone(t.quest))
+        or (t.quest == nil and prefixQuestDone(t.name))) then
+      do
         setCount(t, t.times or 1)
         markTook(t)
         changed = true
@@ -1815,10 +1831,11 @@ end
 
 -- A quest was accepted, updated or turned in: remember it for linking, link any
 -- task with the same name, then check whether linked tasks are now done.
-onQuestEvent = function(qType)
+onQuestEvent = function(qType, title)
   local id = tonumber(qType)
   if id == nil then return end
-  rememberQuest(id)
+  if type(title) ~= "string" or title == "" then title = nil end
+  rememberQuest(id, title)
   local title = knownTitle(id)
   local linked = false
   for _, t in ipairs(tasks) do
@@ -1870,9 +1887,15 @@ local function OnLoad()
       if a3 == "player" then markActive() end
     elseif event == "QUEST_CONTEXT_UPDATED" then
       pcall(onQuestEvent, a1)
+    elseif event == "UPDATE_TODAY_ASSIGNMENT" then
+      -- daily contracts (family, guild, gathering...) are quests too
+      if type(a1) == "table" and tonumber(a1.questType) ~= nil then
+        pcall(onQuestEvent, a1.questType, a1.title)
+      end
     end
   end)
   pcall(function() win:RegisterEvent("QUEST_CONTEXT_UPDATED") end)
+  pcall(function() win:RegisterEvent("UPDATE_TODAY_ASSIGNMENT") end)
   for _, e in ipairs(ACTIVITY_EVENTS) do
     pcall(function() win:RegisterEvent(e) end)
   end
