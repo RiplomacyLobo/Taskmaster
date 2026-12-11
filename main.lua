@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.2.3",
+  version = "1.2.4",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -328,6 +328,7 @@ end
 -- the quest ids of one daily (some have a version per faction or tier); the names
 -- come from the game. Ids from the DailyAge addon by Notuli (michaelqtz).
 local QUEST_GROUPS = {
+  {6776}, {6777}, {6778}, {6779}, {7057}, {7058}, {7059}, -- Blue Salt Requests
   {2941}, {2942}, {2943}, {5886}, {5885}, {5142, 5157}, {5143}, {5144}, {7648}, {7649},
   {8602, 8609, 8610, 8611}, {8603, 8612, 8613, 8614}, {8604, 8615, 8616, 8617},
   {8637, 8638, 8639, 8640}, {8605, 8606, 8607, 8608}, {8623, 8624, 8625, 8626},
