@@ -361,9 +361,13 @@ end
 
 -- Daily quests that can be linked without having seen them first. Each entry lists
 -- the quest ids of one daily (some have a version per faction or tier); the names
--- come from the game. Ids from the DailyAge addon by Notuli (michaelqtz).
+-- come from the game. Many ids from the DailyAge addon by Notuli (michaelqtz), the
+-- rest from the ArcheRage wiki (wiki.archerage.to/na-en/db/quests).
 local QUEST_GROUPS = {
   {6776}, {6777}, {6778}, {6779}, {7057}, {7058}, {7059}, -- Blue Salt Requests
+  {8242}, {8303}, {8304}, {8305}, {8306}, -- Family Quests (Ironwood Tree, Royal Hive, Golden Sheep, Stonerind Pumpkin, Local Stew)
+  {7576, 7581, 7586}, {7591}, {7577, 7582, 7587, 7592}, {7578, 7583, 7588, 7593}, -- Guild contracts
+  {7579, 7584, 7589, 7594}, {7580, 7585, 7590, 7595}, -- (Stone Bricks, Supply Stones, Lumber, Fabric, Leather, Iron Ingots)
   {2941}, {2942}, {2943}, {5886}, {5885}, {5142, 5157}, {5143}, {5144}, {7648}, {7649},
   {8602, 8609, 8610, 8611}, {8603, 8612, 8613, 8614}, {8604, 8615, 8616, 8617},
   {8637, 8638, 8639, 8640}, {8605, 8606, 8607, 8608}, {8623, 8624, 8625, 8626},
@@ -1614,12 +1618,15 @@ end
 local function prefixQuestDone(name)
   local n = string.lower(trim(name or ""))
   if #n < 4 then return false end
-  for _, q in ipairs(knownQuests) do
+  if questList == nil then pcall(buildQuestList) end
+  for _, list in ipairs({ questList or {}, knownQuests }) do
+  for _, q in ipairs(list) do
     local title = string.lower(q.title)
     if title ~= n and string.sub(title, 1, #n) == n then
       local nextChar = string.sub(title, #n + 1, #n + 1)
       if nextChar == ":" and questDone(q.id) then return true end
     end
+  end
   end
   return false
 end
