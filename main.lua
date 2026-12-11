@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.3",
+  version = "1.4.4",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -39,6 +39,7 @@ local MAX_NAME = 40
 local MAX_ERRORS_SHOWN = 3
 
 local WIN_W = 280
+local MIN_W = 200 -- minimized with the timers hidden
 local ROW_H = 22
 local HEADER_H = 38
 local LIST_TOP = 44
@@ -956,10 +957,15 @@ local function redraw()
 
   local timersOn = settings.timersHidden ~= true
   local compact = timersOn and settings.headerTimers ~= false -- timers live in the title bar
-  win.title:SetText((compact and "" or "MY TASKS   ") .. done .. "/" .. count)
+  -- With all three timers in the title bar there's no room for the word
+  local three = compact and settings.showDay ~= false and settings.showSession == true
+    and settings.showTaskTimer ~= false
+  win.title:SetText((three and "" or "TASKS  ") .. done .. "/" .. count)
+  -- Minimized with the timers hidden, the title bar gets narrower
+  local winW = (minimized and not timersOn) and MIN_W or WIN_W
   if win.headTimers ~= nil then win.headTimers:Show(compact) end
   -- Compact: timers next to the clock, task count on the right by the cog
-  local titleX = compact and (WIN_W - 62 - 150) or (win.clock and 36 or 12)
+  local titleX = compact and (winW - 62 - 150) or (win.clock and 36 or 12)
   if win.title.px ~= titleX then
     win.title.px = titleX
     pcall(function()
@@ -981,7 +987,8 @@ local function redraw()
 
   -- Progress bar under the title
   pcall(function()
-    local full = WIN_W - 24
+    local full = winW - 24
+    win.barTrack:SetExtent(full, 3)
     win.barTrack:Show(count > 0)
     win.barFill:Show(count > 0 and done > 0)
     if count > 0 and done > 0 then
@@ -1075,7 +1082,7 @@ local function redraw()
   if showList then y = y + math.max(nShown, 1) * ROW_H end
 
   if minimized then
-    win:SetExtent(WIN_W, anyTimer and (timersBottom + BOTTOM_PAD) or HEADER_H)
+    win:SetExtent(winW, anyTimer and (timersBottom + BOTTOM_PAD) or HEADER_H)
   else
     win:SetExtent(WIN_W, y + BOTTOM_PAD)
   end
@@ -1289,7 +1296,7 @@ local function updateTimers()
     if settings.showDay ~= false then parts[#parts + 1] = shortTime(daySecs) end
     if settings.showSession == true then parts[#parts + 1] = shortTime(sessionSecs) end
     if settings.showTaskTimer ~= false then parts[#parts + 1] = shortTime(sessionSecs - lastTaskMark) end
-    set(win.headTimers, "head", table.concat(parts, "  |  "))
+    set(win.headTimers, "head", table.concat(parts, " | "))
   end
   if settings.showDay ~= false then set(win.dayLabel, "day", fmtTime(daySecs) .. paused) end
   if settings.showSession == true then set(win.sessionLabel, "session", fmtTime(sessionSecs) .. paused) end
