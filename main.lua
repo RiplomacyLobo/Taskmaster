@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.4",
+  version = "1.5.5",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1009,7 +1009,7 @@ local function redraw()
   -- With all three timers in the title bar there's no room for the word
   local three = compact and settings.showDay ~= false and settings.showSession == true
     and settings.showTaskTimer ~= false
-  local titleText = (three and "" or "TASKS  ") .. done .. "/" .. count
+  local titleText = ((three or minimized) and "" or "TASKS  ") .. done .. "/" .. count
   win.title:SetText(titleText)
   -- Minimized with the timers hidden, the title bar shrinks to fit its text
   -- (about TITLE_CHAR_W pixels per character, plus the clock, cog and minimize icons)
