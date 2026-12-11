@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.1",
+  version = "1.5.2",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -39,8 +39,8 @@ local MAX_NAME = 40
 local MAX_ERRORS_SHOWN = 3
 
 local WIN_W = 280
-local TIMER_CHAR_W = 6 -- rough width of a title-bar timer character
-local TITLE_CHAR_W = 9 -- rough width of a title character, for the shrunken title bar
+local TIMER_CHAR_W = 7.5 -- rough width of a title-bar timer character
+local TITLE_CHAR_W = 8.5 -- rough width of a title character, for the shrunken title bar
 local ROW_H = 22
 local HEADER_H = 38
 local LIST_TOP = 44
@@ -969,6 +969,38 @@ local function updateQuestResults(force)
   win.hint3:Show(not searching)
 end
 
+-- Width of a text in a label, measured by the game when it can, otherwise estimated
+local function textWidth(label, text, perChar)
+  local ok, w = pcall(function() return label.style:GetTextWidth(text) end)
+  if ok and type(w) == "number" and w > 0 then return w end
+  return #text * perChar
+end
+
+-- Resizes the window while keeping its top-right corner (where the minimize
+-- button is) in the same place on screen. Size scales the window around its
+-- centre, so the shift is corrected for that too.
+local function setWindowSize(w, h)
+  local oldW, oldH = win.curW, win.curH
+  win.curW, win.curH = w, h
+  win:SetExtent(w, h)
+  if oldW == nil or (oldW == w and oldH == h) then return end
+  local x, y = settings.posX, settings.posY
+  if x == nil or y == nil then
+    local ok, ox, oy = pcall(function() return win:GetOffset() end)
+    if not ok or ox == nil or oy == nil then return end
+    x, y = ox, oy
+  end
+  local sc = (settings.uiScale or 100) / 100
+  x = x + (oldW - w) * (1 + sc) / 2
+  y = y - (oldH - h) * (1 - sc) / 2
+  settings.posX, settings.posY = x, y
+  pcall(function()
+    win:RemoveAllAnchors()
+    win:AddAnchor("TOPLEFT", "UIParent", x, y)
+  end)
+  api.SaveSettings()
+end
+
 local function redraw()
   if win == nil then return end
   local minimized = settings.minimized == true
@@ -986,12 +1018,12 @@ local function redraw()
   -- (about TITLE_CHAR_W pixels per character, plus the clock, cog and minimize icons)
   local winW = WIN_W
   if minimized and not timersOn then
-    winW = math.min(WIN_W, (win.clock and 36 or 12) + #titleText * TITLE_CHAR_W + 54)
+    winW = math.min(WIN_W, (win.clock and 36 or 12) + math.ceil(textWidth(win.title, titleText, TITLE_CHAR_W)) + 60)
   elseif minimized and compact then
     -- timers + a small gap + the count; regrows when the timer text gets longer
     local head = lastTimerText.head or "0m | 0m"
-    winW = math.min(WIN_W, (win.clock and 36 or 12) + math.floor(#head * TIMER_CHAR_W)
-      + 8 + #titleText * TITLE_CHAR_W + 54)
+    winW = math.min(WIN_W, (win.clock and 36 or 12) + math.ceil(textWidth(win.headTimers, head, TIMER_CHAR_W))
+      + 14 + math.ceil(textWidth(win.title, titleText, TITLE_CHAR_W)) + 60)
   end
   if win.headTimers ~= nil then win.headTimers:Show(compact) end
   -- Compact: timers next to the clock, task count on the right by the cog
@@ -1112,9 +1144,9 @@ local function redraw()
   if showList then y = y + math.max(nShown, 1) * ROW_H end
 
   if minimized then
-    win:SetExtent(winW, anyTimer and (timersBottom + BOTTOM_PAD) or HEADER_H)
+    setWindowSize(winW, anyTimer and (timersBottom + BOTTOM_PAD) or HEADER_H)
   else
-    win:SetExtent(WIN_W, y + BOTTOM_PAD)
+    setWindowSize(WIN_W, y + BOTTOM_PAD)
   end
 
   -- Settings window
