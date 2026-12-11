@@ -71,4 +71,4 @@ Errors show in chat as `[Taskmaster] ...`. If the game's icons or checkbox art c
 
 ## Credits
 
-- The list of daily quest IDs comes from [DailyAge](https://github.com/michaelqtz/aac-addon-dailyage) by Notuli.
+- Many of the daily quest IDs come from [DailyAge](https://github.com/michaelqtz/aac-addon-dailyage) by Notuli. The rest, such as the Blue Salt Requests, come from the [ArcheRage wiki](https://wiki.archerage.to/na-en/db/quests) and [ArcheAge Codex](https://archeagecodex.com).
