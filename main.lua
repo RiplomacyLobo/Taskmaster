@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.2.1",
+  version = "1.2.2",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1368,7 +1368,8 @@ local function redraw()
       setCheck(win.lockBox, settings.locked == true, "Lock window position")
       setCheck(win.optionalBox, newOptional, "Optional (not counted in the total)")
       for d = 0, 6 do
-        setColor(win.dayToggles[d + 1], hasDay(newDays, d) and P.link or { 0.55, 0.52, 0.48 })
+        -- none lit = every day; light the days to pick
+        setColor(win.dayToggles[d + 1], (newDays ~= ALL_DAYS and hasDay(newDays, d)) and P.link or { 0.55, 0.52, 0.48 })
       end
       win.questBox:SetText(linkedSummary(newQuest))
       updateQuestResults(true)
@@ -1939,13 +1940,16 @@ local function createSettings(w)
     w.dayToggles[d + 1] = lbl("taskmasterDay" .. d, 58 + d * 32, y + 162, 30, LETTERS[d + 1], P.link,
       function()
         local bit = 2 ^ dd
-        if hasDay(newDays, dd) then
-          if newDays - bit > 0 then newDays = newDays - bit end -- keep at least one day
+        if newDays == ALL_DAYS then
+          newDays = bit -- first pick: only this day
+        elseif hasDay(newDays, dd) then
+          newDays = newDays - bit
+          if newDays == 0 then newDays = ALL_DAYS end -- none picked: every day
         else
           newDays = newDays + bit
         end
         redraw()
-      end, "Show this task on these days only. Click a day to switch it")
+      end, "Pick the days this task shows on. None picked = every day")
   end
   w.questBox = lbl("taskmasterQuest", 16, y + 184, PANEL_W - 32, nil, P.link, function()
     -- linked: click to unlink. Not linked: the list below already shows matches.
