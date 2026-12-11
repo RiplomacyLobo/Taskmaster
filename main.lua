@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.9",
+  version = "1.5.0",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -468,6 +468,16 @@ local function knownTitle(id)
   end
   for _, q in ipairs(knownQuests) do if q.id == id then return q.title end end
   return questTitle(id) or ("quest " .. tostring(id))
+end
+
+-- Short enough for the Settings window; the tooltip lists them all
+local function linkedSummary(list)
+  if list == nil or #list == 0 then return "Daily quests: none" end
+  local first = knownTitle(list[1])
+  local more = #list > 1 and ("  +" .. (#list - 1)) or ""
+  local room = 30 - #more
+  if #first > room then first = string.sub(first, 1, room - 2) .. ".." end
+  return (#list > 1 and "Quests: " or "Quest: ") .. first .. more .. "  (unlink)"
 end
 
 local function linkedNames(list)
@@ -1120,8 +1130,7 @@ local function redraw()
       for d = 0, 6 do
         setColor(win.dayToggles[d + 1], hasDay(newDays, d) and P.link or { 0.55, 0.52, 0.48 })
       end
-      win.questBox:SetText(newQuest == nil and "Daily quests: none"
-        or ("Quests: " .. linkedNames(newQuest) .. "  (unlink)"))
+      win.questBox:SetText(linkedSummary(newQuest))
       updateQuestResults(true)
       if editIndex ~= nil and tasks[editIndex] ~= nil then
         win.addHint:SetText("Edit (click the task again to cancel)")
@@ -1677,7 +1686,9 @@ local function createSettings(w)
       redraw()
     end
   end, function()
-    if newQuest ~= nil then return "The task ticks itself once all of these are turned in. Click to unlink them all" end
+    if newQuest ~= nil then
+      return "Linked: " .. linkedNames(newQuest) .. ". The task ticks itself once all of these are turned in. Click to unlink them all"
+    end
     return "Type part of a daily quest's name in the box above, then click it in the list. You can link several"
   end)
   -- Search results: up to 5 quests matching the name box, shown where the hints are
@@ -1690,11 +1701,14 @@ local function createSettings(w)
         if q == nil then return end
         newQuest = newQuest or {}
         if #newQuest < MAX_LINKS and not hasQuest(newQuest, q.id) then newQuest[#newQuest + 1] = q.id end
-        -- clear the box so the next quest can be searched or your own name typed
-        pcall(function() win.edit:SetText("") end)
+        -- Shift+click keeps the search so you can pick several; a plain click clears
+        -- the box for your own task name
+        local shift = false
+        pcall(function() shift = api.Input:IsShiftKeyDown() == true end)
+        if not shift then pcall(function() win.edit:SetText("") end) end
         lastSearchText = nil
         redraw()
-      end, "Link this quest. Link more, then type your own name for the task")
+      end, "Click to link this quest. Shift+click to link it and keep searching")
     pcall(function() w.questResults[k].style:SetEllipsis(true) end)
   end
   w.questMore = lbl("taskmasterQuestMore", 26, y + 204 + QUEST_RESULTS * 18, PANEL_W - 42, nil, P.text)
