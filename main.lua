@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.6.1",
+  version = "1.6.2",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -864,6 +864,11 @@ end
 -- uses), with the mouse position vs the window's rectangle as a backup.
 -- GetMousePos is in screen pixels, like GetEffectiveOffset / GetEffectiveExtent.
 local enteredByEvent = false
+-- Added to the title bar tooltips, since Shift+drag works on all of them
+local function dragHint()
+  return settings.locked == true and "" or "  (Shift+drag to move)"
+end
+
 local function hook(widget, tip, partOfMain)
   pcall(function()
     widget:SetHandler("OnEnter", function()
@@ -1992,14 +1997,14 @@ local function createWindow()
   if w.clock ~= nil then
     onClickSafe(w.clock, "clock", toggleTimers)
     main(w.clock, function()
-      return settings.timersHidden == true and "Show timers" or "Hide timers"
+      return (settings.timersHidden == true and "Show timers" or "Hide timers") .. dragHint()
     end)
   end
   w.title = addLabel(w, "taskmasterTitle", w.clock and 36 or 12, 10, 150, 18)
   pcall(function() w.title.style:SetFontSize(FONT_SIZE.LARGE) end)
   enableDrag(w.title, w)
   main(w.title, function()
-    return settings.locked == true and "Window locked (unlock in Settings)" or "Shift+click to drag"
+    return settings.locked == true and "Window locked (unlock in Settings)" or "Shift+drag to move"
   end)
 
   -- Compact timers in the title bar (Settings > Timers > Show in the title bar)
@@ -2012,7 +2017,7 @@ local function createWindow()
     end
     local s = table.concat(parts, ", ")
     if pausedWhy ~= nil then s = s .. " (paused: " .. pausedWhy .. ")" end
-    return s
+    return s .. dragHint()
   end)
   enableDrag(w.headTimers, w)
   w.headTimers:Show(false)
@@ -2023,7 +2028,7 @@ local function createWindow()
     w.cog:RemoveAllAnchors()
     w.cog:AddAnchor("TOPRIGHT", w, -34, 9)
   end)
-  main(w.cog, "Settings: add, rename, reorder or remove tasks")
+  main(w.cog, function() return "Settings" .. dragHint() end)
 
   local okMin = pcall(function()
     local b = w:CreateChildWidget("button", "taskmasterMinIcon", 0, true)
@@ -2049,7 +2054,7 @@ local function createWindow()
     w.minButton = addLabel(w, "taskmasterMin", WIN_W - 34, 10, 24, 18, toggleMinimized)
     setColor(w.minButton, GOLD)
   end
-  main(w.minButton, "Minimize / restore")
+  main(w.minButton, function() return "Minimize / restore" .. dragHint() end)
   -- Shift+drag works from anywhere on the title bar: the empty corners (the window
   -- itself) and the icons too. A plain click on an icon still just clicks it.
   for _, h in ipairs({ w, w.clock, w.cog, w.minButton }) do
@@ -2130,7 +2135,10 @@ local function createWindow()
   w.empty:SetText("No tasks yet. Click the cog to add some.")
   setColor(w.empty, DIM)
   main(w.empty)
-  hook(w, nil, true)
+  -- the empty parts of the window (corners, around the list) say how to move it
+  hook(w, function()
+    return settings.locked == true and "Window locked (unlock in Settings)" or "Shift+drag to move"
+  end, true)
 
   createSettings(w)
 

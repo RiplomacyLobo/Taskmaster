@@ -22,7 +22,7 @@ Back to chorin'!
 - **Tick a task:** click it. **All** at the top ticks everything, or unticks everything once all are done.
 - **Cog:** opens Settings. The icon next to it minimizes the window to just its title bar (the cog hides while minimized).
 - **Clock icon:** shows or hides the timers.
-- **Move:** hold Shift and drag the title. You can lock the position in Settings.
+- **Move:** hold Shift and drag anywhere on the window. You can lock the position in Settings.
 
 ### Settings
 
