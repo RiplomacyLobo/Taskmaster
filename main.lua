@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.6",
+  version = "1.4.7",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -39,7 +39,7 @@ local MAX_NAME = 40
 local MAX_ERRORS_SHOWN = 3
 
 local WIN_W = 280
-local MIN_W = 200 -- minimized with the timers hidden
+local TITLE_CHAR_W = 9 -- rough width of a title character, for the shrunken title bar
 local ROW_H = 22
 local HEADER_H = 38
 local LIST_TOP = 44
@@ -960,9 +960,14 @@ local function redraw()
   -- With all three timers in the title bar there's no room for the word
   local three = compact and settings.showDay ~= false and settings.showSession == true
     and settings.showTaskTimer ~= false
-  win.title:SetText((three and "" or "TASKS  ") .. done .. "/" .. count)
-  -- Minimized with the timers hidden, the title bar gets narrower
-  local winW = (minimized and not timersOn) and MIN_W or WIN_W
+  local titleText = (three and "" or "TASKS  ") .. done .. "/" .. count
+  win.title:SetText(titleText)
+  -- Minimized with the timers hidden, the title bar shrinks to fit its text
+  -- (about TITLE_CHAR_W pixels per character, plus the clock, cog and minimize icons)
+  local winW = WIN_W
+  if minimized and not timersOn then
+    winW = math.min(WIN_W, (win.clock and 36 or 12) + #titleText * TITLE_CHAR_W + 60)
+  end
   if win.headTimers ~= nil then win.headTimers:Show(compact) end
   -- Compact: timers next to the clock, task count on the right by the cog
   local titleX = compact and (winW - 62 - 150) or (win.clock and 36 or 12)
