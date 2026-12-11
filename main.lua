@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.2.2",
+  version = "1.2.3",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -75,7 +75,9 @@ local newOptional = false
 local newQuest = nil     -- quest id a new task is linked to
 local knownQuests = {}   -- { { id = n, title = "..." } }, most recent first
 local onQuestEvent       -- defined near OnLoad
-local questSearch = ""   -- text typed before picking a daily quest
+local QUEST_RESULTS = 5
+local shownResults = {}  -- quests in the search list, by row
+local lastSearchText = nil
 local MAX_TIMES = 5
 local editIndex = nil    -- task being renamed in Settings, or nil when adding
 local panel               -- the Settings window
@@ -90,6 +92,7 @@ local sinceHover = 0
 local sinceResetCheck = 0
 local sinceTick, sinceSave = 0, 0
 local sinceQuest = 0
+local sinceSearch = 0
 local sessionSecs = 0    -- time played this session (game running only)
 local lastTaskMark = 0   -- sessionSecs when a task was last ticked
 local daySecs = 0        -- time played since the daily reset (all sessions)
@@ -870,6 +873,38 @@ local function applyLook()
   end
 end
 
+-- The quest search list under "Daily quest": matches for the name box, while
+-- nothing is linked yet (or the name was changed after linking)
+local function updateQuestResults(force)
+  if win == nil or win.questResults == nil then return end
+  local typed = ""
+  pcall(function() typed = win.edit:GetText() or "" end)
+  typed = trim(typed)
+  if not force and typed == lastSearchText then return end
+  lastSearchText = typed
+  shownResults = {}
+  local total = 0
+  local linkedTitle = newQuest ~= nil and string.lower(knownTitle(newQuest)) or nil
+  if #typed >= 2 and string.lower(typed) ~= linkedTitle then
+    local matches = questChoices(typed, nil)
+    total = #matches
+    for k = 1, math.min(QUEST_RESULTS, total) do shownResults[k] = matches[k] end
+  end
+  local searching = #shownResults > 0
+  for k = 1, QUEST_RESULTS do
+    local q = shownResults[k]
+    win.questResults[k]:Show(q ~= nil)
+    if q ~= nil then win.questResults[k]:SetText("+ " .. q.title) end
+  end
+  win.questMore:Show(total > QUEST_RESULTS)
+  if total > QUEST_RESULTS then
+    win.questMore:SetText("...and " .. (total - QUEST_RESULTS) .. " more, keep typing")
+  end
+  win.hint1:Show(not searching)
+  win.hint2:Show(not searching)
+  win.hint3:Show(not searching)
+end
+
 local function redraw()
   if win == nil then return end
   local minimized = settings.minimized == true
@@ -1008,7 +1043,9 @@ local function redraw()
       for d = 0, 6 do
         setColor(win.dayToggles[d + 1], hasDay(newDays, d) and P.link or { 0.55, 0.52, 0.48 })
       end
-      win.questBox:SetText("Daily quest: " .. (newQuest == nil and "none" or knownTitle(newQuest)))
+      win.questBox:SetText(newQuest == nil and "Daily quest: none"
+        or ("Daily quest: " .. knownTitle(newQuest) .. "  (unlink)"))
+      updateQuestResults(true)
       if editIndex ~= nil and tasks[editIndex] ~= nil then
         win.addHint:SetText("Edit (click the task again to cancel)")
         setButtonText(win.addButton, "Save")
@@ -1427,7 +1464,7 @@ local function createSettings(w)
   -- The game's own window (title bar, close button, Esc closes it) like the Timers
   -- addon; our dark panel if that isn't available.
   local TOP = 44
-  local height = TOP + 524
+  local height = TOP + 592
   local okNative, p = pcall(function()
     local x = api.Interface:CreateWindow("taskmasterSettings", "Taskmaster", PANEL_W, height)
     pcall(function() x:SetTitle("Taskmaster") end)
@@ -1450,7 +1487,7 @@ local function createSettings(w)
     end)
   else
     TOP = 34
-    height = TOP + 524
+    height = TOP + 592
     p = api.Interface:CreateEmptyWindow("taskmasterSettings")
     p:SetExtent(PANEL_W, height)
     createBackground(p)
@@ -1535,35 +1572,37 @@ local function createSettings(w)
       end, "Show this task on these days only. Click a day to switch it")
   end
   w.questBox = lbl("taskmasterQuest", 16, y + 184, PANEL_W - 32, nil, P.link, function()
-    -- cycle: none, then each quest matching the name box (or every quest)
-    local typed = ""
-    pcall(function() typed = win.edit:GetText() or "" end)
-    local prevTitle = newQuest ~= nil and knownTitle(newQuest) or nil
-    -- the box shows the picked quest's name: keep using the earlier search text
-    if prevTitle == nil or string.lower(trim(typed)) ~= string.lower(prevTitle) then
-      questSearch = trim(typed)
+    -- linked: click to unlink. Not linked: the list below already shows matches.
+    if newQuest ~= nil then
+      newQuest = nil
+      lastSearchText = nil
+      redraw()
     end
-    local choices = questChoices(questSearch, nil)
-    local nextQ = nil
-    if newQuest == nil then
-      if choices[1] then nextQ = choices[1].id end
-    else
-      for k, q in ipairs(choices) do
-        if q.id == newQuest then nextQ = choices[k + 1] and choices[k + 1].id or nil end
-      end
-    end
-    newQuest = nextQ
-    -- the name box shows the picked quest's name (or the search text again for none)
-    pcall(function() win.edit:SetText(newQuest ~= nil and knownTitle(newQuest) or questSearch) end)
-    redraw()
   end, function()
-    return "Ticks the task by itself when you turn in this quest. Click to go through the "
-      .. "daily quests, or type part of a quest's name first to narrow it down"
+    if newQuest ~= nil then return "Linked: the task ticks itself when you turn this in. Click to unlink" end
+    return "Type part of a daily quest's name in the box above, then click it in the list"
   end)
-  lbl("taskmasterSetHint1", 16, y + 206, PANEL_W - 32, "Click a task in the list to edit it.")
-  lbl("taskmasterSetHint2", 16, y + 224, PANEL_W - 32, "Arrows reorder tasks, the bin removes one.")
+  -- Search results: up to 5 quests matching the name box, shown where the hints are
+  w.questResults = {}
+  for k = 1, QUEST_RESULTS do
+    local kk = k
+    w.questResults[k] = lbl("taskmasterQuestHit" .. k, 26, y + 204 + (k - 1) * 18, PANEL_W - 42, nil, P.link,
+      function()
+        local q = shownResults[kk]
+        if q == nil then return end
+        newQuest = q.id
+        pcall(function() win.edit:SetText(q.title) end)
+        lastSearchText = nil
+        redraw()
+      end, "Link this quest")
+    pcall(function() w.questResults[k].style:SetEllipsis(true) end)
+  end
+  w.questMore = lbl("taskmasterQuestMore", 26, y + 204 + QUEST_RESULTS * 18, PANEL_W - 42, nil, P.text)
+  w.hint1 = lbl("taskmasterSetHint1", 16, y + 206, PANEL_W - 32, "Click a task in the list to edit it.")
+  w.hint2 = lbl("taskmasterSetHint2", 16, y + 224, PANEL_W - 32, "Arrows reorder tasks, the bin removes one.")
+  w.hint3 = lbl("taskmasterSetHint3", 16, y + 242, PANEL_W - 32, "Type a quest's name to link it.")
 
-  y = y + 254
+  y = y + 322
   heading("taskmasterSetTimers", y, "Timers")
   w.showDayBox = check("taskmasterShowDay", 16, y + 26, 80, function() toggleOnByDefault("showDay") end,
     "Play time today, all sessions")
@@ -1810,6 +1849,13 @@ local function onUpdate(_, dt)
     if not okA then reportError("away check", errA) end
     local okT, errT = pcall(updateTimers)
     if not okT then reportError("timers", errT) end
+  end
+  if settingsOpen then
+    sinceSearch = sinceSearch + dt
+    if sinceSearch >= 250 then
+      sinceSearch = 0
+      pcall(updateQuestResults, false)
+    end
   end
   sinceQuest = sinceQuest + dt
   if sinceQuest >= QUEST_CHECK_MS then
