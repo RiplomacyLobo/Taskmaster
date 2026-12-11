@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.2",
+  version = "1.4.3",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -958,6 +958,16 @@ local function redraw()
   local compact = timersOn and settings.headerTimers ~= false -- timers live in the title bar
   win.title:SetText((compact and "" or "MY TASKS   ") .. done .. "/" .. count)
   if win.headTimers ~= nil then win.headTimers:Show(compact) end
+  -- Compact: timers next to the clock, task count on the right by the cog
+  local titleX = compact and (WIN_W - 62 - 150) or (win.clock and 36 or 12)
+  if win.title.px ~= titleX then
+    win.title.px = titleX
+    pcall(function()
+      win.title:RemoveAllAnchors()
+      win.title:AddAnchor("TOPLEFT", win, titleX, 10)
+      win.title.style:SetAlign(compact and ALIGN.RIGHT or ALIGN.LEFT)
+    end)
+  end
   if win.clock ~= nil then pcall(function() win.clock:SetAlpha(timersOn and 1 or 0.35) end) end
   setColor(win.title, GOLD)
   if win.minIcon ~= nil then
@@ -1782,7 +1792,7 @@ local function createWindow()
   end)
 
   -- Compact timers in the title bar (Settings > Timers > Show in the title bar)
-  w.headTimers = main(addLabel(w, "taskmasterHeadTimers", 84, 11, WIN_W - 84 - 64, 18), function()
+  w.headTimers = main(addLabel(w, "taskmasterHeadTimers", w.clock and 36 or 12, 9, 150, 18), function()
     local parts = {}
     if settings.showDay ~= false then parts[#parts + 1] = "Today " .. fmtTime(daySecs) end
     if settings.showSession == true then parts[#parts + 1] = "Session " .. fmtTime(sessionSecs) end
@@ -1793,7 +1803,7 @@ local function createWindow()
     if pausedWhy ~= nil then s = s .. " (paused: " .. pausedWhy .. ")" end
     return s
   end)
-  pcall(function() w.headTimers.style:SetAlign(ALIGN.RIGHT) end)
+  enableDrag(w.headTimers, w)
   w.headTimers:Show(false)
 
   -- Cog (the Timers addon's BUTTON_CONTENTS.APPELLATION skin) and minimize icon
