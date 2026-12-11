@@ -1261,7 +1261,7 @@ local function redraw()
 
   local editing = settingsOpen
   local wd = todayWeekday()
-  local DAY_LETTERS = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" }
+  local DAY_LETTERS = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
   for slot = 1, MAX_TASKS do
     local row = win.rows[slot]
     local i = shown[slot]
@@ -1934,10 +1934,10 @@ local function createSettings(w)
   -- Weekdays: one small toggle per day
   lbl("taskmasterDaysName", 16, y + 162, 40, "Days:")
   w.dayToggles = {}
-  local LETTERS = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" }
+  local LETTERS = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
   for d = 0, 6 do
     local dd = d
-    w.dayToggles[d + 1] = lbl("taskmasterDay" .. d, 58 + d * 32, y + 162, 30, LETTERS[d + 1], P.link,
+    w.dayToggles[d + 1] = lbl("taskmasterDay" .. d, 56 + d * 33, y + 162, 32, LETTERS[d + 1], P.link,
       function()
         local bit = 2 ^ dd
         if newDays == ALL_DAYS then
