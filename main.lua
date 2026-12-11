@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.6.3",
+  version = "1.6.4",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1205,7 +1205,11 @@ local function redraw()
     if t ~= nil then
       local times = t.times or 1
       local label = t.name
-      if times > 1 then label = label .. "  " .. (t.count or 0) .. "/" .. times end
+      if times > 1 then
+        label = label .. "  " .. (t.count or 0) .. "/" .. times
+      elseif not t.done and t.quest ~= nil and #t.quest > 1 then
+        label = label .. "  " .. (t.questsDone or 0) .. "/" .. #t.quest
+      end
       if editing then
         local tags = {}
         if t.daily then tags[#tags + 1] = "daily" end
@@ -1218,7 +1222,7 @@ local function redraw()
         end
         if #tags > 0 then label = label .. "  (" .. table.concat(tags, ", ") .. ")" end
       end
-      setCheck(row.check, t.done or ((t.count or 0) > 0 and "part"), label)
+      setCheck(row.check, t.done or (((t.count or 0) > 0 or (not t.done and (t.questsDone or 0) > 0)) and "part"), label)
       local c = (editing and editIndex == i) and GOLD
         or (t.done and FADED or (t.optional and DIM or BRIGHT))
       if editing and wd ~= nil and not hasDay(t.days, wd) and editIndex ~= i then c = FADED end
@@ -1604,6 +1608,15 @@ end
 local function checkQuests()
   local changed = false
   for _, t in ipairs(tasks) do
+    -- progress through a task's linked quests, shown as 1/3 next to its name
+    if not t.done and t.quest ~= nil and #t.quest > 1 then
+      local n = 0
+      for _, id in ipairs(t.quest) do if questDone(id) then n = n + 1 end end
+      if n ~= t.questsDone then
+        t.questsDone = n
+        changed = true
+      end
+    end
     if not t.done and ((t.quest ~= nil and allQuestsDone(t.quest))
         or (t.quest == nil and prefixQuestDone(t.name))) then
       do
