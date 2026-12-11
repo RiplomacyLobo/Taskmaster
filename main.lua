@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.15",
+  version = "1.5.16",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -2036,6 +2036,11 @@ local function createWindow()
     setColor(w.minButton, GOLD)
   end
   main(w.minButton, "Minimize / restore")
+  -- Shift+drag works from anywhere on the title bar: the empty corners (the window
+  -- itself) and the icons too. A plain click on an icon still just clicks it.
+  for _, h in ipairs({ w, w.clock, w.cog, w.minButton }) do
+    if h ~= nil then pcall(enableDrag, h, w) end
+  end
 
   -- Progress bar under the title
   pcall(function()
