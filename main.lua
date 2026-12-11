@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.14",
+  version = "1.5.15",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1096,16 +1096,20 @@ local function redraw()
   if win.headTimers ~= nil then win.headTimers:Show(compact) end
   -- Compact: timers next to the clock, task count on the right by the cog
   -- the cog is hidden while minimized, so the count moves up next to the minimize icon
-  local titleX = compact and (winW - (minimized and 36 or 62) - 150) or (win.clock and 36 or 12)
+  -- The title box always starts after the clock (so it never covers the clock's
+  -- click area); in compact mode it reaches to the cog and the count sits right-aligned
+  local titleX = win.clock and 36 or 12
+  local titleW = compact and math.max(20, winW - (minimized and 36 or 62) - titleX) or 150
   if win.cog ~= nil and win.cog.cogShown ~= (not minimized) then
     win.cog.cogShown = not minimized
     pcall(function() win.cog:Show(not minimized) end)
   end
-  if win.title.px ~= titleX then
-    win.title.px = titleX
+  if win.title.px ~= titleX or win.title.pw ~= titleW then
+    win.title.px, win.title.pw = titleX, titleW
     pcall(function()
       win.title:RemoveAllAnchors()
       win.title:AddAnchor("TOPLEFT", win, titleX, 10)
+      win.title:SetExtent(titleW, 18)
       win.title.style:SetAlign(compact and ALIGN.RIGHT or ALIGN.LEFT)
     end)
   end
@@ -1985,7 +1989,7 @@ local function createWindow()
   end)
 
   -- Compact timers in the title bar (Settings > Timers > Show in the title bar)
-  w.headTimers = main(addLabel(w, "taskmasterHeadTimers", w.clock and 36 or 12, 10, 150, 18), function()
+  w.headTimers = main(addLabel(w, "taskmasterHeadTimerText", w.clock and 36 or 12, 10, 150, 18), function()
     local parts = {}
     if settings.showDay ~= false then parts[#parts + 1] = "Today " .. fmtTime(daySecs) end
     if settings.showSession == true then parts[#parts + 1] = "Session " .. fmtTime(sessionSecs) end
