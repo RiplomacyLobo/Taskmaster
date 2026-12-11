@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.7",
+  version = "1.5.8",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -90,6 +90,7 @@ local panelShown = false
 -- list, so after opening it the position is measured and nudged into place.
 local panelDX, panelDY = -6, 0
 local panelFixTries = 0
+local panelScaleMs = 0 -- keep re-applying Size to Settings for a moment after it opens
 local PANEL_FRAME_TOP = 22 -- how far the Settings frame sticks out above its reported top
 local settingsOpen = false
 local currentResetDay -- defined with the daily reset code below
@@ -1166,8 +1167,10 @@ local function redraw()
       panelShown = settingsOpen
       panel:Show(settingsOpen)
       -- the game's window forgets its Size when it's shown again
+      -- (and its opening animation can reset it a moment later, so keep applying it)
       if settingsOpen then
         pcall(function() panel:SetScale((settings.uiScale or 100) / 100) end)
+        panelScaleMs = 1000
         panelFixTries = 8
       end
     end
@@ -2068,6 +2071,11 @@ local function onUpdate(_, dt)
   if winFixTries > 0 and winRightTarget ~= nil then
     winFixTries = winFixTries - 1
     if not pcall(fixWindowRight) then winFixTries = 0 end
+  end
+  if panelScaleMs > 0 and settingsOpen and panel ~= nil then
+    panelScaleMs = panelScaleMs - dt
+    pcall(function() panel:SetScale((settings.uiScale or 100) / 100) end)
+    if panelFixTries < 2 then panelFixTries = 2 end
   end
   if panelFixTries > 0 and settingsOpen and panel ~= nil then
     panelFixTries = panelFixTries - 1
