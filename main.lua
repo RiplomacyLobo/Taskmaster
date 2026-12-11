@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.0",
+  version = "1.5.1",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -928,8 +928,17 @@ end
 
 -- The quest search list under "Daily quest": matches for the name box, while
 -- nothing is linked yet (or the name was changed after linking)
+local clearAfterShift = false -- a Shift+click linked a quest: clear the box once Shift is let go
 local function updateQuestResults(force)
   if win == nil or win.questResults == nil then return end
+  if clearAfterShift then
+    local shift = false
+    pcall(function() shift = api.Input:IsShiftKeyDown() == true end)
+    if not shift then
+      clearAfterShift = false
+      pcall(function() win.edit:SetText("") end)
+    end
+  end
   local typed = ""
   pcall(function() typed = win.edit:GetText() or "" end)
   typed = trim(typed)
@@ -1705,7 +1714,7 @@ local function createSettings(w)
         -- the box for your own task name
         local shift = false
         pcall(function() shift = api.Input:IsShiftKeyDown() == true end)
-        if not shift then pcall(function() win.edit:SetText("") end) end
+        if shift then clearAfterShift = true else pcall(function() win.edit:SetText("") end) end
         lastSearchText = nil
         redraw()
       end, "Click to link this quest. Shift+click to link it and keep searching")
