@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.11",
+  version = "1.5.12",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -39,8 +39,6 @@ local MAX_NAME = 40
 local MAX_ERRORS_SHOWN = 3
 
 local WIN_W = 280
-local TIMER_CHAR_W = 7.5 -- rough width of a title-bar timer character
-local TITLE_CHAR_W = 8.5 -- rough width of a title character, for the shrunken title bar
 local ROW_H = 22
 local HEADER_H = 38
 local LIST_TOP = 44
@@ -68,6 +66,25 @@ local VALUE_X = 120 -- timer values line up in a column here
 
 local settings
 local win
+-- Layout guesses and window-positioning state (kept in tables: Lua allows only
+-- 200 locals per file)
+local K = {
+  TIMER_CHAR_W = 7.5,     -- rough width of a title-bar timer character
+  TITLE_CHAR_W = 8.5,     -- rough width of a title character, for the shrunken title bar
+  PANEL_SCALE_MS = 1000,  -- keep re-applying Size to Settings this long after it opens
+  PANEL_FRAME_TOP = 22,   -- how far the Settings frame sticks out above its reported top
+  MAX_LINKS = 6,          -- quests per task
+}
+local S = {
+  panelLive = false,      -- Settings window actually shown (it may be parked off screen)
+  panelNative = false,    -- Settings is the game's own window
+  panelScaleMs = 0,
+  panelFixTries = 0,
+  winRightTarget = nil,   -- screen x the window's right edge should stay at
+  winFixTries = 0,
+  clearAfterShift = false, -- a Shift+click linked a quest: clear the box once Shift is let go
+  panelDX = -6, panelDY = 0,
+}
 local tasks = {}       -- { { name = "...", done = true/false, daily = true/false, took = secs }, ... }
 local newIsDaily = true  -- the "Untick at daily reset" box in Settings
 local newTimes = 1       -- how many ticks a new task needs (1-5)
@@ -75,7 +92,6 @@ local ALL_DAYS = 127     -- bit 0 = Monday ... bit 6 = Sunday
 local newDays = ALL_DAYS -- the weekday buttons in Settings
 local newOptional = false
 local newQuest = nil     -- list of quest ids a new task is linked to (nil = none)
-local MAX_LINKS = 6
 local knownQuests = {}   -- { { id = n, title = "..." } }, most recent first
 local onQuestEvent       -- defined near OnLoad
 local QUEST_RESULTS = 5
@@ -85,16 +101,9 @@ local MAX_TIMES = 5
 local editIndex = nil    -- task being renamed in Settings, or nil when adding
 local panel               -- the Settings window
 local panelShown = false   -- Settings visible to the player
-local panelLive = false    -- Settings window actually shown (it may be parked off screen)
-local panelNative = false  -- Settings is the game's own window
 -- Where the Settings window sits: its top-right corner at the task window's top-left.
 -- Size scales windows around their centre, which shifts the panel up and over the
 -- list, so after opening it the position is measured and nudged into place.
-local panelDX, panelDY = -6, 0
-local panelFixTries = 0
-local PANEL_SCALE_MS = 1000
-local panelScaleMs = 0 -- keep re-applying Size to Settings for a moment after it opens
-local PANEL_FRAME_TOP = 22 -- how far the Settings frame sticks out above its reported top
 local settingsOpen = false
 local currentResetDay -- defined with the daily reset code below
 local hovered = false
@@ -927,20 +936,19 @@ local function applyLook()
     lastScale = scale
     pcall(function() win:SetScale(scale / 100) end)
     if panel ~= nil then pcall(function() panel:SetScale(scale / 100) end) end
-    panelFixTries = 8
+    S.panelFixTries = 8
   end
 end
 
 -- The quest search list under "Daily quest": matches for the name box, while
 -- nothing is linked yet (or the name was changed after linking)
-local clearAfterShift = false -- a Shift+click linked a quest: clear the box once Shift is let go
 local function updateQuestResults(force)
   if win == nil or win.questResults == nil then return end
-  if clearAfterShift then
+  if S.clearAfterShift then
     local shift = false
     pcall(function() shift = api.Input:IsShiftKeyDown() == true end)
     if not shift then
-      clearAfterShift = false
+      S.clearAfterShift = false
       pcall(function() win.edit:SetText("") end)
     end
   end
@@ -951,7 +959,7 @@ local function updateQuestResults(force)
   lastSearchText = typed
   shownResults = {}
   local total = 0
-  if #typed >= 2 and (newQuest == nil or #newQuest < MAX_LINKS) then
+  if #typed >= 2 and (newQuest == nil or #newQuest < K.MAX_LINKS) then
     local matches = {}
     for _, q in ipairs(questChoices(typed, nil)) do
       if not hasQuest(newQuest, q.id) then matches[#matches + 1] = q end
@@ -984,15 +992,22 @@ end
 -- Resizes the window while keeping its top-right corner (where the minimize
 -- button is) in the same place on screen. Size scales the window around its
 -- centre, so the shift is corrected for that too.
-local winRightTarget = nil -- screen x the window's right edge should stay at
-local winFixTries = 0
+-- Re-anchors the shown window at a saved position. Offsets given to a window that
+-- has its own Size applied get multiplied by that Size, so divide it back out;
+-- otherwise the first resize after loading or dragging made the window jump.
+local function anchorWindow(x, y)
+  local sc = (settings.uiScale or 100) / 100
+  win:RemoveAllAnchors()
+  win:AddAnchor("TOPLEFT", "UIParent", x / sc, y / sc)
+end
+
 local function setWindowSize(w, h)
   local oldW, oldH = win.curW, win.curH
   if oldW ~= nil and oldW ~= w and settings.posX ~= nil then
     pcall(function()
       local ex = win:GetEffectiveOffset()
       local ew = win:GetEffectiveExtent()
-      if ex ~= nil and ew ~= nil then winRightTarget, winFixTries = ex + ew, 4 end
+      if ex ~= nil and ew ~= nil then S.winRightTarget, S.winFixTries = ex + ew, 4 end
     end)
   end
   win.curW, win.curH = w, h
@@ -1006,7 +1021,7 @@ local function setWindowSize(w, h)
   settings.posX, settings.posY = x, y
   pcall(function()
     win:RemoveAllAnchors()
-    win:AddAnchor("TOPLEFT", "UIParent", x, y)
+    anchorWindow(x, y)
   end)
   api.SaveSettings()
 end
@@ -1025,15 +1040,15 @@ local function redraw()
   local titleText = ((three or minimized) and "" or "TASKS  ") .. done .. "/" .. count
   win.title:SetText(titleText)
   -- Minimized with the timers hidden, the title bar shrinks to fit its text
-  -- (about TITLE_CHAR_W pixels per character, plus the clock, cog and minimize icons)
+  -- (about K.TITLE_CHAR_W pixels per character, plus the clock, cog and minimize icons)
   local winW = WIN_W
   if minimized and not timersOn then
-    winW = math.min(WIN_W, (win.clock and 36 or 12) + math.ceil(textWidth(win.title, titleText, TITLE_CHAR_W)) + 34)
+    winW = math.min(WIN_W, (win.clock and 36 or 12) + math.ceil(textWidth(win.title, titleText, K.TITLE_CHAR_W)) + 34)
   elseif minimized and compact then
     -- timers + a small gap + the count; regrows when the timer text gets longer
     local head = lastTimerText.head or "0m | 0m"
-    winW = math.min(WIN_W, (win.clock and 36 or 12) + math.ceil(textWidth(win.headTimers, head, TIMER_CHAR_W))
-      + 14 + math.ceil(textWidth(win.title, titleText, TITLE_CHAR_W)) + 34)
+    winW = math.min(WIN_W, (win.clock and 36 or 12) + math.ceil(textWidth(win.headTimers, head, K.TIMER_CHAR_W))
+      + 14 + math.ceil(textWidth(win.title, titleText, K.TITLE_CHAR_W)) + 34)
   end
   if win.headTimers ~= nil then win.headTimers:Show(compact) end
   -- Compact: timers next to the clock, task count on the right by the cog
@@ -1169,26 +1184,27 @@ local function redraw()
     if panelShown ~= settingsOpen then
       panelShown = settingsOpen
       local scale = (settings.uiScale or 100) / 100
-      if settingsOpen and panelLive then
+      if settingsOpen and S.panelLive then
         -- Still open from before, just parked out of sight: bring it back. Showing the
         -- game's window again would replay its opening animation at 100% size.
         pcall(function() panel:SetScale(scale) end)
         pcall(function()
           panel:RemoveAllAnchors()
-          panel:AddAnchor("TOPRIGHT", win, "TOPLEFT", panelDX, panelDY)
+          panel:AddAnchor("TOPRIGHT", win, "TOPLEFT", S.panelDX, S.panelDY)
         end)
         pcall(function() panel:SetAlpha(1) end)
         pcall(function() panel:SetCloseOnEscape(true) end)
-        panelFixTries = 8
+        S.panelFixTries = 8
       elseif settingsOpen then
         pcall(function() panel:SetScale(scale) end)
         panel:Show(true)
-        panelLive = true
+        S.panelLive = true
+        pcall(function() panel:SetStartAnimation(false, false) end)
         -- the game's window can reset its Size as it opens, so keep applying it
         pcall(function() panel:SetScale(scale) end)
-        panelScaleMs = PANEL_SCALE_MS
-        panelFixTries = 8
-      elseif panelLive and panelNative then
+        S.panelScaleMs = K.PANEL_SCALE_MS
+        S.panelFixTries = 8
+      elseif S.panelLive and S.panelNative then
         -- Closing from the cog: park it invisibly off screen instead of hiding it,
         -- and let Esc go to the game again
         pcall(function() panel:SetAlpha(0) end)
@@ -1199,7 +1215,7 @@ local function redraw()
         end)
       else
         panel:Show(false)
-        panelLive = false
+        S.panelLive = false
       end
     end
     if settingsOpen then
@@ -1587,7 +1603,7 @@ local function toggleSettings()
     return
   end
   settingsOpen = true
-  panelFixTries = 8
+  S.panelFixTries = 8
   if editIndex == nil then
     newIsDaily, newTimes, newDays, newOptional, newQuest = true, 1, ALL_DAYS, false, nil
   end
@@ -1664,18 +1680,24 @@ local function createSettings(w)
     local x = api.Interface:CreateWindow("taskmasterSettings", "Taskmaster", PANEL_W, height)
     pcall(function() x:SetTitle("Taskmaster") end)
     pcall(function() x:SetCloseOnEscape(true) end)
-    -- The game's opening animation scales the window back to 100%, which made it
-    -- pop to the chosen Size a moment later. Turn that animation off.
-    pcall(function() x:SetStartAnimation(false, false) end)
+    -- The X button parks the window like the cog does (see redraw), instead of
+    -- really closing it, so reopening doesn't replay the game's opening animation
+    pcall(function()
+      x.titleBar.closeButton:SetHandler("OnClick", function(_, arg)
+        if arg == "RightButton" then return end
+        local ok3, err3 = pcall(closeSettings)
+        if not ok3 then reportError("settings", err3) end
+      end)
+    end)
     return x
   end)
   if okNative and p ~= nil then
     P = NATIVE_P
-    panelNative = true
+    S.panelNative = true
     -- The window's own close button and Esc hide it: keep our state in step
     pcall(function()
       p:SetHandler("OnHide", function()
-        panelLive = false
+        S.panelLive = false
         if panelShown then
           panelShown = false
           if settingsOpen then
@@ -1793,12 +1815,12 @@ local function createSettings(w)
         local q = shownResults[kk]
         if q == nil then return end
         newQuest = newQuest or {}
-        if #newQuest < MAX_LINKS and not hasQuest(newQuest, q.id) then newQuest[#newQuest + 1] = q.id end
+        if #newQuest < K.MAX_LINKS and not hasQuest(newQuest, q.id) then newQuest[#newQuest + 1] = q.id end
         -- Shift+click keeps the search so you can pick several; a plain click clears
         -- the box for your own task name
         local shift = false
         pcall(function() shift = api.Input:IsShiftKeyDown() == true end)
-        if shift then clearAfterShift = true else pcall(function() win.edit:SetText("") end) end
+        if shift then S.clearAfterShift = true else pcall(function() win.edit:SetText("") end) end
         lastSearchText = nil
         redraw()
       end, "Click to link this quest. Shift+click to link it and keep searching")
@@ -1876,10 +1898,10 @@ local function createSettings(w)
   slider("taskmasterHoverOpacity", y + 116, "Mouse-over", "hoverOpacity",
     "Background opacity while the mouse is over the window")
 
-  p:AddAnchor("TOPRIGHT", w, "TOPLEFT", panelDX, panelDY)
+  p:AddAnchor("TOPRIGHT", w, "TOPLEFT", S.panelDX, S.panelDY)
   p:Show(false)
   panelShown = false
-  panelLive = false
+  S.panelLive = false
 end
 
 local function createWindow()
@@ -2062,17 +2084,17 @@ local function fixWindowRight()
   local ex = win:GetEffectiveOffset()
   local ew = win:GetEffectiveExtent()
   if ex == nil or ew == nil or ew <= 0 or win.curW == nil or settings.posX == nil then
-    winFixTries = 0
+    S.winFixTries = 0
     return
   end
-  local dx = winRightTarget - (ex + ew)
+  local dx = S.winRightTarget - (ex + ew)
   if math.abs(dx) < 0.5 then
-    winFixTries = 0
+    S.winFixTries = 0
     return
   end
   settings.posX = settings.posX + dx / (ew / win.curW)
   win:RemoveAllAnchors()
-  win:AddAnchor("TOPLEFT", "UIParent", settings.posX, settings.posY)
+  anchorWindow(settings.posX, settings.posY)
   api.SaveSettings()
 end
 
@@ -2083,38 +2105,38 @@ local function fixPanelPosition()
   local px, py = panel:GetEffectiveOffset()
   local pw = panel:GetEffectiveExtent()
   if wx == nil or px == nil or ww == nil or pw == nil or ww <= 0 then
-    panelFixTries = 0
+    S.panelFixTries = 0
     return
   end
   local unit = ww / WIN_W -- screen pixels per layout unit, roughly
   local dx = (wx - 6 * unit) - (px + pw)
   -- the game's window frame reaches a little above the size it reports
-  local dy = (wy + PANEL_FRAME_TOP * unit) - py
+  local dy = (wy + K.PANEL_FRAME_TOP * unit) - py
   if math.abs(dx) < 2 and math.abs(dy) < 2 then
-    panelFixTries = 0
+    S.panelFixTries = 0
     return
   end
-  panelDX = panelDX + dx / unit
-  panelDY = panelDY + dy / unit
+  S.panelDX = S.panelDX + dx / unit
+  S.panelDY = S.panelDY + dy / unit
   panel:RemoveAllAnchors()
-  panel:AddAnchor("TOPRIGHT", win, "TOPLEFT", panelDX, panelDY)
+  panel:AddAnchor("TOPRIGHT", win, "TOPLEFT", S.panelDX, S.panelDY)
 end
 
 local function onUpdate(_, dt)
   dt = dt or 0
-  if winFixTries > 0 and winRightTarget ~= nil then
-    winFixTries = winFixTries - 1
-    if not pcall(fixWindowRight) then winFixTries = 0 end
+  if S.winFixTries > 0 and S.winRightTarget ~= nil then
+    S.winFixTries = S.winFixTries - 1
+    if not pcall(fixWindowRight) then S.winFixTries = 0 end
   end
-  if panelScaleMs > 0 and settingsOpen and panel ~= nil then
-    panelScaleMs = panelScaleMs - dt
+  if S.panelScaleMs > 0 and settingsOpen and panel ~= nil then
+    S.panelScaleMs = S.panelScaleMs - dt
     pcall(function() panel:SetScale((settings.uiScale or 100) / 100) end)
 
-    if panelFixTries < 2 then panelFixTries = 2 end
+    if S.panelFixTries < 2 then S.panelFixTries = 2 end
   end
-  if panelFixTries > 0 and settingsOpen and panel ~= nil then
-    panelFixTries = panelFixTries - 1
-    if not pcall(fixPanelPosition) then panelFixTries = 0 end
+  if S.panelFixTries > 0 and settingsOpen and panel ~= nil then
+    S.panelFixTries = S.panelFixTries - 1
+    if not pcall(fixPanelPosition) then S.panelFixTries = 0 end
   end
   clockSecs = clockSecs + dt / 1000
   if pausedWhy == nil then
@@ -2256,7 +2278,7 @@ local function OnUnload()
     end
   end
   win, panel, tooltip, settingsOpen, panelShown, editIndex = nil, nil, nil, false, false, nil
-  panelLive, panelNative = false, false
+  S.panelLive, S.panelNative = false, false
   lastBgAlpha, lastTimerText, timersDirty = nil, {}, true
 end
 
