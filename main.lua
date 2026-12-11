@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.12",
+  version = "1.5.13",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -80,8 +80,8 @@ local S = {
   panelNative = false,    -- Settings is the game's own window
   panelScaleMs = 0,
   panelFixTries = 0,
-  winRightTarget = nil,   -- screen x the window's right edge should stay at
-  winFixTries = 0,
+  needPlace = true,       -- place the window on its saved screen spot next frame
+  placeTries = 0, placeX = nil, placeY = nil, lastAnchor = nil, gainX = nil, gainY = nil,
   clearAfterShift = false, -- a Shift+click linked a quest: clear the box once Shift is let go
   panelDX = -6, panelDY = 0,
 }
@@ -934,6 +934,7 @@ local function applyLook()
   local scale = settings.uiScale or 100
   if scale ~= lastScale then
     lastScale = scale
+    S.needPlace = true
     pcall(function() win:SetScale(scale / 100) end)
     if panel ~= nil then pcall(function() panel:SetScale(scale / 100) end) end
     S.panelFixTries = 8
@@ -992,38 +993,80 @@ end
 -- Resizes the window while keeping its top-right corner (where the minimize
 -- button is) in the same place on screen. Size scales the window around its
 -- centre, so the shift is corrected for that too.
--- Re-anchors the shown window at a saved position. Offsets given to a window that
--- has its own Size applied get multiplied by that Size, so divide it back out;
--- otherwise the first resize after loading or dragging made the window jump.
-local function anchorWindow(x, y)
-  local sc = (settings.uiScale or 100) / 100
+-- Window position ---------------------------------------------------------------
+-- The game uses different units for anchor offsets, GetOffset and the screen,
+-- and they shift with Size, dragging and logging in. So the position that counts
+-- is where the window really is on screen (settings.screenX/Y, its top-left
+-- corner as GetEffectiveOffset reports it). To put it somewhere, Taskmaster tries
+-- two anchors, sees how far the window moves, and works out the anchor that lands
+-- it on the spot. If the game only updates positions between frames, it does the
+-- same over a few frames with the window hidden.
+
+local function anchorRaw(x, y)
   win:RemoveAllAnchors()
-  win:AddAnchor("TOPLEFT", "UIParent", x / sc, y / sc)
+  win:AddAnchor("TOPLEFT", "UIParent", x, y)
 end
 
+local function placeWindowAt(tx, ty)
+  local x0, y0 = settings.posX or 0, settings.posY or 0
+  anchorRaw(x0, y0)
+  local e1x, e1y = win:GetEffectiveOffset()
+  anchorRaw(x0 + 100, y0 + 100)
+  local e2x, e2y = win:GetEffectiveOffset()
+  local gx = (e1x ~= nil and e2x ~= nil) and (e2x - e1x) / 100 or 0
+  local gy = (e1y ~= nil and e2y ~= nil) and (e2y - e1y) / 100 or 0
+  if gx > 0.05 and gy > 0.05 then
+    local ax, ay = x0 + (tx - e1x) / gx, y0 + (ty - e1y) / gy
+    anchorRaw(ax, ay)
+    settings.posX, settings.posY = ax, ay
+    S.placeTries = 0
+    pcall(function() win:SetAlpha(1) end)
+  else
+    -- positions only update between frames: finish in onUpdate, out of sight
+    anchorRaw(x0, y0)
+    S.placeX, S.placeY, S.placeTries, S.lastAnchor = tx, ty, 8, nil
+    pcall(function() win:SetAlpha(0) end)
+  end
+  settings.screenX, settings.screenY = tx, ty
+  api.SaveSettings()
+end
+
+-- One step per frame of the slow path above (secant steps from the last two tries)
+local function placeStep()
+  local ex, ey = win:GetEffectiveOffset()
+  local x, y = settings.posX or 0, settings.posY or 0
+  if ex == nil or ey == nil then S.placeTries = 0 return end
+  local dx, dy = S.placeX - ex, S.placeY - ey
+  if math.abs(dx) < 0.5 and math.abs(dy) < 0.5 then S.placeTries = 0 return end
+  local gx, gy = S.gainX or 1, S.gainY or 1
+  local L = S.lastAnchor
+  if L ~= nil and x ~= L.x and ex ~= L.ex then gx = (ex - L.ex) / (x - L.x) end
+  if L ~= nil and y ~= L.y and ey ~= L.ey then gy = (ey - L.ey) / (y - L.y) end
+  if gx < 0.05 or gx > 20 then gx = 1 end
+  if gy < 0.05 or gy > 20 then gy = 1 end
+  S.gainX, S.gainY = gx, gy
+  S.lastAnchor = { x = x, y = y, ex = ex, ey = ey }
+  settings.posX, settings.posY = x + dx / gx, y + dy / gy
+  anchorRaw(settings.posX, settings.posY)
+end
+
+-- Resizes the window while keeping its top-right corner (where the minimize
+-- button is) in the same place on screen
 local function setWindowSize(w, h)
-  local oldW, oldH = win.curW, win.curH
-  if oldW ~= nil and oldW ~= w and settings.posX ~= nil then
+  local oldW = win.curW
+  local ex, ey, ew
+  if oldW ~= nil and oldW ~= w then
     pcall(function()
-      local ex = win:GetEffectiveOffset()
-      local ew = win:GetEffectiveExtent()
-      if ex ~= nil and ew ~= nil then S.winRightTarget, S.winFixTries = ex + ew, 4 end
+      ex, ey = win:GetEffectiveOffset()
+      ew = win:GetEffectiveExtent()
     end)
   end
   win.curW, win.curH = w, h
   win:SetExtent(w, h)
-  if oldW == nil or (oldW == w and oldH == h) then return end
-  -- Not moved yet: the default spot is anchored by its top-right corner already
-  local x, y = settings.posX, settings.posY
-  if x == nil or y == nil or oldW == w then return end
-  local sc = (settings.uiScale or 100) / 100
-  x = x + (oldW - w) * (1 + sc) / 2
-  settings.posX, settings.posY = x, y
-  pcall(function()
-    win:RemoveAllAnchors()
-    anchorWindow(x, y)
-  end)
-  api.SaveSettings()
+  if ex ~= nil and ey ~= nil and ew ~= nil and ew > 0 then
+    -- the right edge stays where it was; the left edge moves by the scaled change
+    pcall(placeWindowAt, ex + ew - ew * w / oldW, ey)
+  end
 end
 
 local function redraw()
@@ -1639,10 +1682,10 @@ local function enableDrag(handle, w)
     w:StopMovingOrSizing()
     api.Cursor:ClearCursor()
     local ok, x, y = pcall(function() return w:GetOffset() end)
-    if ok and x ~= nil then
-      settings.posX, settings.posY = x, y
-      api.SaveSettings()
-    end
+    if ok and x ~= nil then settings.posX, settings.posY = x, y end
+    local ok2, sx, sy = pcall(function() return w:GetEffectiveOffset() end)
+    if ok2 and sx ~= nil then settings.screenX, settings.screenY = sx, sy end
+    api.SaveSettings()
   end)
 end
 
@@ -2078,26 +2121,6 @@ local function createWindow()
   return w
 end
 
--- After a width change, measure where the right edge really landed and nudge it
--- back (the first guess can be a pixel or two off at Size other than 100%)
-local function fixWindowRight()
-  local ex = win:GetEffectiveOffset()
-  local ew = win:GetEffectiveExtent()
-  if ex == nil or ew == nil or ew <= 0 or win.curW == nil or settings.posX == nil then
-    S.winFixTries = 0
-    return
-  end
-  local dx = S.winRightTarget - (ex + ew)
-  if math.abs(dx) < 0.5 then
-    S.winFixTries = 0
-    return
-  end
-  settings.posX = settings.posX + dx / (ew / win.curW)
-  win:RemoveAllAnchors()
-  anchorWindow(settings.posX, settings.posY)
-  api.SaveSettings()
-end
-
 -- One nudge per frame until the Settings window lines up with the task window
 local function fixPanelPosition()
   local wx, wy = win:GetEffectiveOffset()
@@ -2124,9 +2147,22 @@ end
 
 local function onUpdate(_, dt)
   dt = dt or 0
-  if S.winFixTries > 0 and S.winRightTarget ~= nil then
-    S.winFixTries = S.winFixTries - 1
-    if not pcall(fixWindowRight) then S.winFixTries = 0 end
+  if S.needPlace then
+    -- first frame after loading, or after Size changed: put the window back on
+    -- its saved screen spot (or remember where it is if it has none yet)
+    S.needPlace = false
+    pcall(function()
+      if settings.screenX ~= nil and settings.screenY ~= nil and settings.posX ~= nil then
+        placeWindowAt(settings.screenX, settings.screenY)
+      else
+        settings.screenX, settings.screenY = win:GetEffectiveOffset()
+      end
+    end)
+  end
+  if S.placeTries > 0 then
+    S.placeTries = S.placeTries - 1
+    if not pcall(placeStep) then S.placeTries = 0 end
+    if S.placeTries == 0 then pcall(function() win:SetAlpha(1) end) end
   end
   if S.panelScaleMs > 0 and settingsOpen and panel ~= nil then
     S.panelScaleMs = S.panelScaleMs - dt
