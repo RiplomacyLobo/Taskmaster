@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.8",
+  version = "1.5.9",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -90,6 +90,7 @@ local panelShown = false
 -- list, so after opening it the position is measured and nudged into place.
 local panelDX, panelDY = -6, 0
 local panelFixTries = 0
+local PANEL_SCALE_MS, PANEL_HIDE_MS = 1000, 200
 local panelScaleMs = 0 -- keep re-applying Size to Settings for a moment after it opens
 local PANEL_FRAME_TOP = 22 -- how far the Settings frame sticks out above its reported top
 local settingsOpen = false
@@ -1169,8 +1170,11 @@ local function redraw()
       -- the game's window forgets its Size when it's shown again
       -- (and its opening animation can reset it a moment later, so keep applying it)
       if settingsOpen then
-        pcall(function() panel:SetScale((settings.uiScale or 100) / 100) end)
-        panelScaleMs = 1000
+        pcall(function()
+          panel:SetAlpha(0)
+          panel:SetScale((settings.uiScale or 100) / 100)
+        end)
+        panelScaleMs = PANEL_SCALE_MS
         panelFixTries = 8
       end
     end
@@ -2075,6 +2079,9 @@ local function onUpdate(_, dt)
   if panelScaleMs > 0 and settingsOpen and panel ~= nil then
     panelScaleMs = panelScaleMs - dt
     pcall(function() panel:SetScale((settings.uiScale or 100) / 100) end)
+    -- stay invisible for the first moment, until the Size has stuck and it's lined up
+    local visible = panelScaleMs < PANEL_SCALE_MS - PANEL_HIDE_MS or panelScaleMs <= 0
+    pcall(function() panel:SetAlpha(visible and 1 or 0) end)
     if panelFixTries < 2 then panelFixTries = 2 end
   end
   if panelFixTries > 0 and settingsOpen and panel ~= nil then
