@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.0",
+  version = "1.4.1",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -949,7 +949,7 @@ local function redraw()
   local shown = shownTasks()
 
   local timersOn = settings.timersHidden ~= true
-  local compact = timersOn and settings.headerTimers == true -- timers live in the title bar
+  local compact = timersOn and settings.headerTimers ~= false -- timers live in the title bar
   win.title:SetText((compact and "" or "MY TASKS   ") .. done .. "/" .. count)
   if win.headTimers ~= nil then win.headTimers:Show(compact) end
   if win.clock ~= nil then pcall(function() win.clock:SetAlpha(timersOn and 1 or 0.35) end) end
@@ -1074,7 +1074,7 @@ local function redraw()
       setCheck(win.showDayBox, settings.showDay ~= false, "Today")
       setCheck(win.showSessionBox, settings.showSession == true, "Session")
       setCheck(win.showTaskBox, settings.showTaskTimer ~= false, "Since last task")
-      setCheck(win.headTimersBox, settings.headerTimers == true, "Show in the title bar (saves space)")
+      setCheck(win.headTimersBox, settings.headerTimers ~= false, "Show in the title bar (saves space)")
       win.graceBox:SetText("Disconnect grace period: " .. graceMinutes() .. "m")
       win.idleBox:SetText("Idle pause: " .. (idleMinutes() > 0 and (idleMinutes() .. "m") or "off"))
       setCheck(win.dailyBox, newIsDaily, "Untick at daily reset (midnight ET)")
@@ -1268,7 +1268,7 @@ local function updateTimers()
       label:SetText(text)
     end
   end
-  if settings.headerTimers == true and win.headTimers ~= nil then
+  if settings.headerTimers ~= false and win.headTimers ~= nil then
     local parts = {}
     if settings.showDay ~= false then parts[#parts + 1] = shortTime(daySecs) end
     if settings.showSession == true then parts[#parts + 1] = shortTime(sessionSecs) end
@@ -1323,6 +1323,7 @@ local function toggleOnByDefault(key)
   settings[key] = settings[key] == false
   api.SaveSettings()
   lastTimerText = {}
+  timersDirty = true
   redraw()
   updateTimers()
 end
@@ -1677,7 +1678,7 @@ local function createSettings(w)
   w.idleBox = lbl("taskmasterIdle", 16, y + 88, PANEL_W - 32, nil, P.link, cycleIdle,
     "Timers pause after this long without moving, clicking or casting. Click to change")
   w.headTimersBox = check("taskmasterHeadTimers", 16, y + 108, PANEL_W - 32,
-    function() toggleOffByDefault("headerTimers") end,
+    function() toggleOnByDefault("headerTimers") end,
     "Shows the timers next to the task count instead of on their own lines")
 
   y = y + 138
