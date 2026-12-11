@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.2.2",
+  version = "1.2.3",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -946,11 +946,25 @@ end
 S.pollRowTips = function()
   if win == nil or win.rows == nil then return end
   local found = nil
-  if settings.minimized ~= true then
-    for _, row in ipairs(win.rows) do
-      if row.ti ~= nil and tasks[row.ti] ~= nil and row.tipFn ~= nil and mouseInside(row.check) then
-        found = row
-        break
+  if settings.minimized ~= true and win.curW ~= nil then
+    -- mouse position in window units, from the window's rectangle on screen
+    local ok, rx, ry = pcall(function()
+      local mx, my = api.Input:GetMousePos()
+      local wx, wy = win:GetEffectiveOffset()
+      local ew = win:GetEffectiveExtent()
+      mx, my, wx, wy, ew = tonumber(mx), tonumber(my), tonumber(wx), tonumber(wy), tonumber(ew)
+      if mx == nil or my == nil or wx == nil or wy == nil or ew == nil or ew <= 0 then return nil end
+      local k = ew / win.curW
+      return (mx - wx) / k, (my - wy) / k
+    end)
+    if ok and rx ~= nil then
+      for _, row in ipairs(win.rows) do
+        local c = row.check
+        if row.ti ~= nil and c.shown == true and c.px ~= nil
+          and rx >= c.px and rx <= WIN_W - 78 and ry >= c.py and ry < c.py + ROW_H then
+          found = row
+          break
+        end
       end
     end
   end
@@ -2219,9 +2233,7 @@ local function createWindow()
   setColor(w.empty, DIM)
   main(w.empty)
   -- the empty parts of the window (corners, around the list) say how to move it
-  hook(w, function()
-    return settings.locked == true and "Window locked (unlock in Settings)" or "Shift+click to drag"
-  end, true)
+  hook(w, nil, true) -- the drag hint is only on the title bar
 
   createSettings(w)
 
