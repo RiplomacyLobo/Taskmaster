@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.2.0",
+  version = "1.2.1",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -75,6 +75,7 @@ local newOptional = false
 local newQuest = nil     -- quest id a new task is linked to
 local knownQuests = {}   -- { { id = n, title = "..." } }, most recent first
 local onQuestEvent       -- defined near OnLoad
+local questSearch = ""   -- text typed before picking a daily quest
 local MAX_TIMES = 5
 local editIndex = nil    -- task being renamed in Settings, or nil when adding
 local panel               -- the Settings window
@@ -320,6 +321,25 @@ local function readSessionFile()
   return {}
 end
 
+-- Daily quests that can be linked without having seen them first. Each entry lists
+-- the quest ids of one daily (some have a version per faction or tier); the names
+-- come from the game. Ids from the DailyAge addon by Notuli (michaelqtz).
+local QUEST_GROUPS = {
+  {2941}, {2942}, {2943}, {5886}, {5885}, {5142, 5157}, {5143}, {5144}, {7648}, {7649},
+  {8602, 8609, 8610, 8611}, {8603, 8612, 8613, 8614}, {8604, 8615, 8616, 8617},
+  {8637, 8638, 8639, 8640}, {8605, 8606, 8607, 8608}, {8623, 8624, 8625, 8626},
+  {8627, 8628, 8629, 8630}, {8631, 8632, 8633, 8634}, {8641, 8642, 8643, 8644},
+  {8618, 8619, 8620, 8621}, {5765}, {6973, 6974, 6975, 6976}, {6791}, {5971}, {5969}, {5970}, {5972},
+  {6797}, {6792}, {6793}, {6798}, {7606, 7609}, {7607, 7610}, {7608, 7611}, {7616}, {6095}, {6096},
+  {6430}, {6118}, {6119}, {6431}, {6141}, {6142}, {6432}, {6637}, {6638}, {6639}, {6627}, {7327},
+  {7328}, {7329}, {7330}, {7619}, {7620}, {7621}, {7622}, {7623}, {7624}, {7625}, {7626}, {7627},
+  {7628}, {7629}, {7630}, {7631}, {7632}, {7633}, {7634}, {7635}, {7636}, {7637}, {7638}, {7639},
+  {7640}, {7641}, {7642}, {7643}, {7644}, {7645}, {7646}, {7647}, {7650}, {7651}, {7652}, {7653},
+  {7654}, {7655}, {5033}, {5879}, {5887}, {5883}, {5884},
+}
+local questList = nil -- { { id = first id, ids = {...}, title = "..." } }, sorted by title
+local questGroupOf = {} -- any id -> its group's ids
+
 -- Quests the game has told us about (accepted, updated or turned in), for linking
 local MAX_KNOWN_QUESTS = 30
 local function questTitle(id)
@@ -337,6 +357,14 @@ local function rememberQuest(id, title)
   end
   table.insert(knownQuests, 1, { id = id, title = title })
   while #knownQuests > MAX_KNOWN_QUESTS do table.remove(knownQuests) end
+  if questList ~= nil and questGroupOf[id] == nil then
+    local found = false
+    for _, q in ipairs(questList) do if q.id == id then found = true end end
+    if not found then
+      questList[#questList + 1] = { id = id, ids = { id }, title = title }
+      table.sort(questList, function(a, b) return string.lower(a.title) < string.lower(b.title) end)
+    end
+  end
 end
 local function loadKnownQuests(raw)
   knownQuests = {}
@@ -346,7 +374,60 @@ local function loadKnownQuests(raw)
     if id ~= nil then knownQuests[#knownQuests + 1] = { id = tonumber(id), title = title } end
   end
 end
+local function buildQuestList()
+  questList = {}
+  local seen = {}
+  for _, g in ipairs(QUEST_GROUPS) do
+    for _, id in ipairs(g) do questGroupOf[id] = g end
+    local title = questTitle(g[1])
+    if title ~= nil and not seen[g[1]] then
+      seen[g[1]] = true
+      questList[#questList + 1] = { id = g[1], ids = g, title = title }
+    end
+  end
+  for _, q in ipairs(knownQuests) do
+    if questGroupOf[q.id] == nil and not seen[q.id] then
+      seen[q.id] = true
+      questList[#questList + 1] = { id = q.id, ids = { q.id }, title = q.title }
+    end
+  end
+  table.sort(questList, function(a, b) return string.lower(a.title) < string.lower(b.title) end)
+end
+
+-- Quests to pick from: those whose name contains the text typed in the name box,
+-- or all of them when the box is empty or still holds the picked quest's name
+local function questChoices(typed, current)
+  if questList == nil then buildQuestList() end
+  typed = string.lower(trim(typed or ""))
+  if typed == "" or (current ~= nil and typed == string.lower(current)) then return questList end
+  local out = {}
+  for _, q in ipairs(questList) do
+    if string.find(string.lower(q.title), typed, 1, true) then out[#out + 1] = q end
+  end
+  return out
+end
+
+local function questDone(id)
+  for _, qid in ipairs(questGroupOf[id] or { id }) do
+    local ok, isDone = pcall(function() return api.Quest:IsCompleted(qid) end)
+    if ok and isDone == true then return true end
+  end
+  return false
+end
+
+local function findQuestByName(name)
+  if questList == nil then buildQuestList() end
+  local n = string.lower(trim(name or ""))
+  for _, q in ipairs(questList) do
+    if string.lower(q.title) == n then return q.id end
+  end
+  return nil
+end
+
 local function knownTitle(id)
+  if questList ~= nil then
+    for _, q in ipairs(questList) do if q.id == id then return q.title end end
+  end
   for _, q in ipairs(knownQuests) do if q.id == id then return q.title end end
   return questTitle(id) or ("quest " .. tostring(id))
 end
@@ -972,6 +1053,7 @@ local function submitTask()
   text = trim(string.gsub(text, "[\r\n]", " "))
   if text == "" then return end
   if #text > MAX_NAME then text = string.sub(text, 1, MAX_NAME) end
+  if editIndex == nil and newQuest == nil then newQuest = findQuestByName(text) end -- named like a daily quest
   if editIndex ~= nil and tasks[editIndex] ~= nil then
     local t = tasks[editIndex]
     t.name = text
@@ -1201,8 +1283,7 @@ local function checkQuests()
   local changed = false
   for _, t in ipairs(tasks) do
     if t.quest ~= nil and not t.done then
-      local ok, isDone = pcall(function() return api.Quest:IsCompleted(t.quest) end)
-      if ok and isDone == true then
+      if questDone(t.quest) then
         setCount(t, t.times or 1)
         markTook(t)
         changed = true
@@ -1438,27 +1519,30 @@ local function createSettings(w)
       end, "Show this task on these days only. Click a day to switch it")
   end
   w.questBox = lbl("taskmasterQuest", 16, y + 184, PANEL_W - 32, nil, P.link, function()
-    -- cycle: none, then each quest the game has told us about
+    -- cycle: none, then each quest matching the name box (or every quest)
+    local typed = ""
+    pcall(function() typed = win.edit:GetText() or "" end)
+    local prevTitle = newQuest ~= nil and knownTitle(newQuest) or nil
+    -- the box shows the picked quest's name: keep using the earlier search text
+    if prevTitle == nil or string.lower(trim(typed)) ~= string.lower(prevTitle) then
+      questSearch = trim(typed)
+    end
+    local choices = questChoices(questSearch, nil)
     local nextQ = nil
     if newQuest == nil then
-      if knownQuests[1] then nextQ = knownQuests[1].id end
+      if choices[1] then nextQ = choices[1].id end
     else
-      for k, q in ipairs(knownQuests) do
-        if q.id == newQuest then nextQ = knownQuests[k + 1] and knownQuests[k + 1].id or nil end
+      for k, q in ipairs(choices) do
+        if q.id == newQuest then nextQ = choices[k + 1] and choices[k + 1].id or nil end
       end
     end
     newQuest = nextQ
-    if newQuest ~= nil then
-      local cur = ""
-      pcall(function() cur = win.edit:GetText() or "" end)
-      if trim(cur) == "" then pcall(function() win.edit:SetText(knownTitle(newQuest)) end) end
-    end
+    -- the name box shows the picked quest's name (or the search text again for none)
+    pcall(function() win.edit:SetText(newQuest ~= nil and knownTitle(newQuest) or questSearch) end)
     redraw()
   end, function()
-    if #knownQuests == 0 then
-      return "Accept or turn in a daily quest first, then it can be picked here"
-    end
-    return "Ticks the task by itself when you turn in this quest. Click to change"
+    return "Ticks the task by itself when you turn in this quest. Click to go through the "
+      .. "daily quests, or type part of a quest's name first to narrow it down"
   end)
   lbl("taskmasterSetHint1", 16, y + 206, PANEL_W - 32, "Click a task in the list to edit it.")
   lbl("taskmasterSetHint2", 16, y + 224, PANEL_W - 32, "Arrows reorder tasks, the bin removes one.")

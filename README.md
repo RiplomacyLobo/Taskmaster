@@ -30,7 +30,7 @@ Back to chorin'!
 - **Repeat** (once up to 5x) is for tasks you do more than once a day. Each click in the list counts one (shown as 1/3, 2/3...), and the task is done when it reaches the total. Clicking a finished task starts it over.
 - **Optional** tasks still show in the list but don't count toward the done/total count.
 - **Days** (Mo to Su): a task only shows on the days that are lit. All days are on by default.
-- **Daily quest** links the task to a quest, and the task ticks itself once you turn that quest in. Click it to cycle through quests you've recently accepted or turned in. A task whose name matches a quest's name exactly is linked automatically.
+- **Daily quest** links the task to a daily quest, and the task ticks itself once you turn that quest in. Click it to go through the list of dailies, or type part of a quest's name in the box first to narrow it down. A new task named exactly like a daily quest is linked automatically.
 - **When** picks when daily tasks untick:
   - **Next login after the daily reset** (default): playing through midnight keeps your ticks until your next session.
   - **Right at the daily reset**: ticks clear at midnight even mid-session.
@@ -66,3 +66,7 @@ Back to chorin'!
 ## Troubleshooting
 
 Errors show in chat as `[Taskmaster] ...`. If the game's icons or checkbox art can't load, the addon falls back to text buttons such as `[x]`.
+
+## Credits
+
+- The list of daily quest IDs comes from [DailyAge](https://github.com/michaelqtz/aac-addon-dailyage) by Notuli.
