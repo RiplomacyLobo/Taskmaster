@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.6",
+  version = "1.5.7",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1024,16 +1024,21 @@ local function redraw()
   -- (about TITLE_CHAR_W pixels per character, plus the clock, cog and minimize icons)
   local winW = WIN_W
   if minimized and not timersOn then
-    winW = math.min(WIN_W, (win.clock and 36 or 12) + math.ceil(textWidth(win.title, titleText, TITLE_CHAR_W)) + 60)
+    winW = math.min(WIN_W, (win.clock and 36 or 12) + math.ceil(textWidth(win.title, titleText, TITLE_CHAR_W)) + 34)
   elseif minimized and compact then
     -- timers + a small gap + the count; regrows when the timer text gets longer
     local head = lastTimerText.head or "0m | 0m"
     winW = math.min(WIN_W, (win.clock and 36 or 12) + math.ceil(textWidth(win.headTimers, head, TIMER_CHAR_W))
-      + 14 + math.ceil(textWidth(win.title, titleText, TITLE_CHAR_W)) + 60)
+      + 14 + math.ceil(textWidth(win.title, titleText, TITLE_CHAR_W)) + 34)
   end
   if win.headTimers ~= nil then win.headTimers:Show(compact) end
   -- Compact: timers next to the clock, task count on the right by the cog
-  local titleX = compact and (winW - 62 - 150) or (win.clock and 36 or 12)
+  -- the cog is hidden while minimized, so the count moves up next to the minimize icon
+  local titleX = compact and (winW - (minimized and 36 or 62) - 150) or (win.clock and 36 or 12)
+  if win.cog ~= nil and win.cog.cogShown ~= (not minimized) then
+    win.cog.cogShown = not minimized
+    pcall(function() win.cog:Show(not minimized) end)
+  end
   if win.title.px ~= titleX then
     win.title.px = titleX
     pcall(function()
@@ -1160,6 +1165,11 @@ local function redraw()
     if panelShown ~= settingsOpen then
       panelShown = settingsOpen
       panel:Show(settingsOpen)
+      -- the game's window forgets its Size when it's shown again
+      if settingsOpen then
+        pcall(function() panel:SetScale((settings.uiScale or 100) / 100) end)
+        panelFixTries = 8
+      end
     end
     if settingsOpen then
       setCheck(win.showDayBox, settings.showDay ~= false, "Today")
