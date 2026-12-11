@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.7",
+  version = "1.4.8",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -966,7 +966,7 @@ local function redraw()
   -- (about TITLE_CHAR_W pixels per character, plus the clock, cog and minimize icons)
   local winW = WIN_W
   if minimized and not timersOn then
-    winW = math.min(WIN_W, (win.clock and 36 or 12) + #titleText * TITLE_CHAR_W + 60)
+    winW = math.min(WIN_W, (win.clock and 36 or 12) + #titleText * TITLE_CHAR_W + 54)
   end
   if win.headTimers ~= nil then win.headTimers:Show(compact) end
   -- Compact: timers next to the clock, task count on the right by the cog
