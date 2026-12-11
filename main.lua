@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.3.0",
+  version = "1.4.0",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -948,7 +948,11 @@ local function redraw()
   local done, count = progress()
   local shown = shownTasks()
 
-  win.title:SetText("MY TASKS   " .. done .. "/" .. count)
+  local timersOn = settings.timersHidden ~= true
+  local compact = timersOn and settings.headerTimers == true -- timers live in the title bar
+  win.title:SetText((compact and "" or "MY TASKS   ") .. done .. "/" .. count)
+  if win.headTimers ~= nil then win.headTimers:Show(compact) end
+  if win.clock ~= nil then pcall(function() win.clock:SetAlpha(timersOn and 1 or 0.35) end) end
   setColor(win.title, GOLD)
   if win.minIcon ~= nil then
     pcall(function()
@@ -971,11 +975,12 @@ local function redraw()
     end
   end)
 
-  -- Timer lines: hidden when minimized, or with the clock icon
-  local timersOn = not minimized and settings.timersHidden ~= true
-  local showDay = timersOn and settings.showDay ~= false
-  local showSession = timersOn and settings.showSession ~= false
-  local showTask = timersOn and settings.showTaskTimer ~= false
+  -- Timer lines: hidden with the clock icon (also works while minimized), or moved
+  -- into the title bar
+  local rowsOn = timersOn and not compact
+  local showDay = rowsOn and settings.showDay ~= false
+  local showSession = rowsOn and settings.showSession == true
+  local showTask = rowsOn and settings.showTaskTimer ~= false
   local y = LIST_TOP
   place(win.dayName, 12, y, showDay)
   place(win.dayLabel, VALUE_X, y, showDay)
@@ -1054,7 +1059,7 @@ local function redraw()
   if showList then y = y + math.max(nShown, 1) * ROW_H end
 
   if minimized then
-    win:SetExtent(WIN_W, HEADER_H)
+    win:SetExtent(WIN_W, anyTimer and (timersBottom + BOTTOM_PAD) or HEADER_H)
   else
     win:SetExtent(WIN_W, y + BOTTOM_PAD)
   end
@@ -1066,9 +1071,10 @@ local function redraw()
       panel:Show(settingsOpen)
     end
     if settingsOpen then
-      setCheck(win.showDayBox, showDay, "Today")
-      setCheck(win.showSessionBox, showSession, "Session")
-      setCheck(win.showTaskBox, showTask, "Since last task")
+      setCheck(win.showDayBox, settings.showDay ~= false, "Today")
+      setCheck(win.showSessionBox, settings.showSession == true, "Session")
+      setCheck(win.showTaskBox, settings.showTaskTimer ~= false, "Since last task")
+      setCheck(win.headTimersBox, settings.headerTimers == true, "Show in the title bar (saves space)")
       win.graceBox:SetText("Disconnect grace period: " .. graceMinutes() .. "m")
       win.idleBox:SetText("Idle pause: " .. (idleMinutes() > 0 and (idleMinutes() .. "m") or "off"))
       setCheck(win.dailyBox, newIsDaily, "Untick at daily reset (midnight ET)")
@@ -1262,8 +1268,15 @@ local function updateTimers()
       label:SetText(text)
     end
   end
+  if settings.headerTimers == true and win.headTimers ~= nil then
+    local parts = {}
+    if settings.showDay ~= false then parts[#parts + 1] = shortTime(daySecs) end
+    if settings.showSession == true then parts[#parts + 1] = shortTime(sessionSecs) end
+    if settings.showTaskTimer ~= false then parts[#parts + 1] = shortTime(sessionSecs - lastTaskMark) end
+    set(win.headTimers, "head", table.concat(parts, "  |  "))
+  end
   if settings.showDay ~= false then set(win.dayLabel, "day", fmtTime(daySecs) .. paused) end
-  if settings.showSession ~= false then set(win.sessionLabel, "session", fmtTime(sessionSecs) .. paused) end
+  if settings.showSession == true then set(win.sessionLabel, "session", fmtTime(sessionSecs) .. paused) end
   if settings.showTaskTimer ~= false then
     set(win.taskLabel, "task", fmtTime(sessionSecs - lastTaskMark) .. paused)
   end
@@ -1273,6 +1286,7 @@ local function updateTimers()
     setColor(win.dayLabel, c)
     setColor(win.sessionLabel, c)
     setColor(win.taskLabel, c)
+    if win.headTimers ~= nil then setColor(win.headTimers, c) end
   end
 end
 
@@ -1317,7 +1331,10 @@ end
 local function toggleOffByDefault(key)
   settings[key] = not (settings[key] == true)
   api.SaveSettings()
+  lastTimerText = {}
+  timersDirty = true
   redraw()
+  updateTimers()
 end
 
 -- Records how long a tick took (time since the previous tick or session start)
@@ -1507,7 +1524,7 @@ local function createSettings(w)
   -- The game's own window (title bar, close button, Esc closes it) like the Timers
   -- addon; our dark panel if that isn't available.
   local TOP = 44
-  local height = TOP + 592
+  local height = TOP + 612
   local okNative, p = pcall(function()
     local x = api.Interface:CreateWindow("taskmasterSettings", "Taskmaster", PANEL_W, height)
     pcall(function() x:SetTitle("Taskmaster") end)
@@ -1530,7 +1547,7 @@ local function createSettings(w)
     end)
   else
     TOP = 34
-    height = TOP + 592
+    height = TOP + 612
     p = api.Interface:CreateEmptyWindow("taskmasterSettings")
     p:SetExtent(PANEL_W, height)
     createBackground(p)
@@ -1651,7 +1668,7 @@ local function createSettings(w)
   heading("taskmasterSetTimers", y, "Timers")
   w.showDayBox = check("taskmasterShowDay", 16, y + 26, 80, function() toggleOnByDefault("showDay") end,
     "Play time today, all sessions")
-  w.showSessionBox = check("taskmasterShowSession", 100, y + 26, 92, function() toggleOnByDefault("showSession") end,
+  w.showSessionBox = check("taskmasterShowSession", 100, y + 26, 92, function() toggleOffByDefault("showSession") end,
     "This play session")
   w.showTaskBox = check("taskmasterShowTask", 16, y + 46, 180, function() toggleOnByDefault("showTaskTimer") end,
     "Time since you last ticked a task")
@@ -1659,8 +1676,11 @@ local function createSettings(w)
     "Offline this long or less keeps the session going. Click to change")
   w.idleBox = lbl("taskmasterIdle", 16, y + 88, PANEL_W - 32, nil, P.link, cycleIdle,
     "Timers pause after this long without moving, clicking or casting. Click to change")
+  w.headTimersBox = check("taskmasterHeadTimers", 16, y + 108, PANEL_W - 32,
+    function() toggleOffByDefault("headerTimers") end,
+    "Shows the timers next to the task count instead of on their own lines")
 
-  y = y + 118
+  y = y + 138
   heading("taskmasterSetWindow", y, "Window")
   w.lockBox = check("taskmasterLock", 16, y + 26, PANEL_W - 32, function() toggleOffByDefault("locked") end,
     "Stops the window from being dragged")
@@ -1752,6 +1772,21 @@ local function createWindow()
   main(w.title, function()
     return settings.locked == true and "Window locked (unlock in Settings)" or "Shift+click to drag"
   end)
+
+  -- Compact timers in the title bar (Settings > Timers > Show in the title bar)
+  w.headTimers = main(addLabel(w, "taskmasterHeadTimers", 84, 11, WIN_W - 84 - 64, 18), function()
+    local parts = {}
+    if settings.showDay ~= false then parts[#parts + 1] = "Today " .. fmtTime(daySecs) end
+    if settings.showSession == true then parts[#parts + 1] = "Session " .. fmtTime(sessionSecs) end
+    if settings.showTaskTimer ~= false then
+      parts[#parts + 1] = "Since last task " .. fmtTime(sessionSecs - lastTaskMark)
+    end
+    local s = table.concat(parts, ", ")
+    if pausedWhy ~= nil then s = s .. " (paused: " .. pausedWhy .. ")" end
+    return s
+  end)
+  pcall(function() w.headTimers.style:SetAlign(ALIGN.RIGHT) end)
+  w.headTimers:Show(false)
 
   -- Cog (the Timers addon's BUTTON_CONTENTS.APPELLATION skin) and minimize icon
   w.cog = iconButton(w, "taskmasterCog", skin(BUTTON_CONTENTS, "APPELLATION"), nil, toggleSettings, "[O]", GOLD)

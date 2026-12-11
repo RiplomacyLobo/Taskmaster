@@ -15,6 +15,8 @@ Back to chorin'!
 - Adjustable background opacity, with a separate **mouse-over** opacity.
 - Game-style icons, checkboxes, tooltips and settings window.
 
+- **Timers in the title bar:** in Settings > Timers, tick **Show in the title bar** to put the timers next to the task count and save space. Hover them to see which is which. The clock icon hides or shows the timers, also while the window is minimized, and greys out when they're hidden. The Session timer is off by default; turn it on in Settings > Timers.
+
 ## Using it
 
 - **Tick a task:** click it. **All** at the top ticks everything, or unticks everything once all are done.
