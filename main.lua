@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.1.1",
+  version = "1.2.0",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -48,6 +48,7 @@ local PANEL_W = 300
 local HOVER_CHECK_MS = 150
 local RESET_CHECK_MS = 60000
 local TICK_MS = 1000
+local QUEST_CHECK_MS = 5000
 local SAVE_EVERY_MS = 30000
 local GRACE_CHOICES = { 5, 10, 15, 30, 60 } -- minutes
 local DEFAULT_GRACE = 15
@@ -68,11 +69,18 @@ local win
 local tasks = {}       -- { { name = "...", done = true/false, daily = true/false, took = secs }, ... }
 local newIsDaily = true  -- the "Untick at daily reset" box in Settings
 local newTimes = 1       -- how many ticks a new task needs (1-5)
+local ALL_DAYS = 127     -- bit 0 = Monday ... bit 6 = Sunday
+local newDays = ALL_DAYS -- the weekday buttons in Settings
+local newOptional = false
+local newQuest = nil     -- quest id a new task is linked to
+local knownQuests = {}   -- { { id = n, title = "..." } }, most recent first
+local onQuestEvent       -- defined near OnLoad
 local MAX_TIMES = 5
 local editIndex = nil    -- task being renamed in Settings, or nil when adding
 local panel               -- the Settings window
 local panelShown = false
 local settingsOpen = false
+local currentResetDay -- defined with the daily reset code below
 local hovered = false
 local tooltip             -- shared tooltip window
 local timersDirty = true  -- colours need refreshing (pause state changed)
@@ -80,6 +88,7 @@ local lastTimerText = {}  -- skip SetText when a timer's text hasn't changed
 local sinceHover = 0
 local sinceResetCheck = 0
 local sinceTick, sinceSave = 0, 0
+local sinceQuest = 0
 local sessionSecs = 0    -- time played this session (game running only)
 local lastTaskMark = 0   -- sessionSecs when a task was last ticked
 local daySecs = 0        -- time played since the daily reset (all sessions)
@@ -115,7 +124,21 @@ local function loadTasks()
     local flag = string.sub(line, 1, 1)
     local daily, name, took = false, nil, nil
     local times, count = 1, (flag == "1") and 1 or 0
-    if settings.taskFormat == 4 then
+    local days, optional, quest = ALL_DAYS, false, nil
+    if settings.taskFormat == 5 then
+      -- count, d/-, times, o/-, 3-digit weekday mask, quest id (may be empty), ";",
+      -- seconds (may be empty), "|", name
+      local c, d, tm, o, dm, q, secs, rest =
+        string.match(line, "^(%d)([d-])(%d)([o-])(%d%d%d)(%d*);(%d*)|(.*)$")
+      if c ~= nil then
+        count, daily, times = tonumber(c) or 0, d == "d", tonumber(tm) or 1
+        optional, days, quest = o == "o", tonumber(dm) or ALL_DAYS, tonumber(q)
+        took = tonumber(secs)
+        name = trim(rest)
+      else
+        name = ""
+      end
+    elseif settings.taskFormat == 4 then
       -- count digit, d/-, times digit, seconds, "|", name
       count = tonumber(flag) or 0
       daily = string.sub(line, 2, 2) == "d"
@@ -138,8 +161,9 @@ local function loadTasks()
       if times < 1 or times > MAX_TIMES then times = 1 end
       if count > times then count = times end
       local done = count >= times
+      if days < 1 or days > ALL_DAYS then days = ALL_DAYS end
       tasks[#tasks + 1] = { name = name, done = done, daily = daily, times = times, count = count,
-        took = (count > 0) and took or nil }
+        took = (count > 0) and took or nil, days = days, optional = optional, quest = quest }
     end
   end
 end
@@ -149,9 +173,10 @@ local function saveTasks()
   for i, t in ipairs(tasks) do
     local took = ((t.count or 0) > 0 and t.took ~= nil) and tostring(math.floor(t.took)) or ""
     parts[i] = tostring(t.count or 0) .. (t.daily and "d" or "-") .. tostring(t.times or 1)
-      .. took .. "|" .. t.name
+      .. (t.optional and "o" or "-") .. string.format("%03d", t.days or ALL_DAYS)
+      .. (t.quest ~= nil and tostring(math.floor(t.quest)) or "") .. ";" .. took .. "|" .. t.name
   end
-  settings.taskFormat = 4
+  settings.taskFormat = 5
   settings.tasks = table.concat(parts, "\n")
   api.SaveSettings()
 end
@@ -165,12 +190,50 @@ local function setCount(t, n)
   if n == 0 then t.took = nil end
 end
 
-local function doneCount()
-  local n = 0
-  for _, t in ipairs(tasks) do
-    if t.done then n = n + 1 end
+-- Weekdays: 0 = Monday ... 6 = Sunday, for the current reset day (midnight ET)
+local function todayWeekday()
+  local d = currentResetDay()
+  if d == nil then return nil end
+  return (d + 3) % 7 -- day 0 (1 Jan 1970) was a Thursday
+end
+local function hasDay(mask, wd) return math.floor((mask or ALL_DAYS) / (2 ^ wd)) % 2 == 1 end
+local function isToday(t)
+  local wd = todayWeekday()
+  if wd == nil then return true end
+  return hasDay(t.days, wd)
+end
+
+-- Today's tasks: those scheduled for today. With Settings open, every task.
+local function shownTasks()
+  local list = {}
+  for i, t in ipairs(tasks) do
+    if settingsOpen or isToday(t) then list[#list + 1] = i end
   end
-  return n
+  return list
+end
+
+-- The header count: today's tasks that aren't optional
+local function progress()
+  local done, total = 0, 0
+  for _, t in ipairs(tasks) do
+    if isToday(t) and not t.optional then
+      total = total + 1
+      if t.done then done = done + 1 end
+    end
+  end
+  return done, total
+end
+
+-- For the All box: every task in today's list, optional ones included
+local function allShownDone()
+  local any, all = false, true
+  for _, t in ipairs(tasks) do
+    if isToday(t) then
+      any = true
+      if not t.done then all = false end
+    end
+  end
+  return any and all
 end
 
 -- When daily tasks untick: "session" (default) = at the start of your first session
@@ -245,7 +308,6 @@ end
 -- Addon/taskmaster/, so replacing the addon's folder for an update doesn't wipe it.
 local SESSION_FILE = "taskmaster_session.txt"
 local OLD_SESSION_FILES = { "taskmaster/session.txt" }
-local currentResetDay -- defined with the daily reset code below
 
 local function readSessionFile()
   local ok, t = pcall(function() return api.File:Read(SESSION_FILE) end)
@@ -258,6 +320,37 @@ local function readSessionFile()
   return {}
 end
 
+-- Quests the game has told us about (accepted, updated or turned in), for linking
+local MAX_KNOWN_QUESTS = 30
+local function questTitle(id)
+  local ok, title = pcall(function() return api.Quest:GetQuestContextMainTitle(id) end)
+  if ok and type(title) == "string" and title ~= "" then return title end
+  return nil
+end
+local function rememberQuest(id, title)
+  id = tonumber(id)
+  if id == nil then return end
+  title = title or questTitle(id)
+  if title == nil then return end
+  for i, q in ipairs(knownQuests) do
+    if q.id == id then table.remove(knownQuests, i) break end
+  end
+  table.insert(knownQuests, 1, { id = id, title = title })
+  while #knownQuests > MAX_KNOWN_QUESTS do table.remove(knownQuests) end
+end
+local function loadKnownQuests(raw)
+  knownQuests = {}
+  if type(raw) ~= "string" then return end
+  for line in string.gmatch(raw, "[^\n]+") do
+    local id, title = string.match(line, "^(%d+)|(.+)$")
+    if id ~= nil then knownQuests[#knownQuests + 1] = { id = tonumber(id), title = title } end
+  end
+end
+local function knownTitle(id)
+  for _, q in ipairs(knownQuests) do if q.id == id then return q.title end end
+  return questTitle(id) or ("quest " .. tostring(id))
+end
+
 local function saveSession()
   local d, sec = nowDaySec()
   local data = {
@@ -267,6 +360,11 @@ local function saveSession()
     lastTaskMark = math.floor(lastTaskMark),
     lastSeenDay = d,
     lastSeenSec = sec,
+    quests = (function()
+      local lines = {}
+      for i, q in ipairs(knownQuests) do lines[i] = tostring(q.id) .. "|" .. q.title end
+      return table.concat(lines, "\n")
+    end)(),
   }
   local ok, err = pcall(function() api.File:Write(SESSION_FILE, data) end)
   if not ok then
@@ -357,15 +455,7 @@ local function updatePause()
   else
     pausedWhy = nil
   end
-  if pausedWhy ~= before then
-    timersDirty = true
-    if settings.chatPause ~= true then return end -- chat lines are opt-in
-    if pausedWhy ~= nil then
-      info("Timers paused (" .. pausedWhy .. ").")
-    else
-      info("Timers running again.")
-    end
-  end
+  if pausedWhy ~= before then timersDirty = true end
 end
 
 -- UI helpers --------------------------------------------------------------------
@@ -702,8 +792,8 @@ end
 local function redraw()
   if win == nil then return end
   local minimized = settings.minimized == true
-  local count = #tasks
-  local done = doneCount()
+  local done, count = progress()
+  local shown = shownTasks()
 
   win.title:SetText("MY TASKS   " .. done .. "/" .. count)
   setColor(win.title, GOLD)
@@ -728,10 +818,11 @@ local function redraw()
     end
   end)
 
-  -- Timer lines (shown even when minimized)
-  local showDay = settings.showDay ~= false
-  local showSession = settings.showSession ~= false
-  local showTask = settings.showTaskTimer ~= false
+  -- Timer lines: hidden when minimized, or with the clock icon
+  local timersOn = not minimized and settings.timersHidden ~= true
+  local showDay = timersOn and settings.showDay ~= false
+  local showSession = timersOn and settings.showSession ~= false
+  local showTask = timersOn and settings.showTaskTimer ~= false
   local y = LIST_TOP
   place(win.dayName, 12, y, showDay)
   place(win.dayLabel, VALUE_X, y, showDay)
@@ -752,19 +843,27 @@ local function redraw()
   if anyTimer and showList then y = y + 10 end
 
   -- "All" checkbox above the list
-  place(win.allBox, 12, y, showList and count > 0)
-  if count > 0 then
-    setCheck(win.allBox, (done == count) or (done > 0 and "part"), "All")
-    setColor(win.allBox, done == count and FADED or GOLD)
+  local nShown = #shown
+  place(win.allBox, 12, y, showList and nShown > 0)
+  if nShown > 0 then
+    local allDone = allShownDone()
+    local anyDone = false
+    for _, i in ipairs(shown) do if (tasks[i].count or 0) > 0 then anyDone = true end end
+    setCheck(win.allBox, allDone or (anyDone and "part"), "All")
+    setColor(win.allBox, allDone and FADED or GOLD)
     if showList then y = y + ROW_H end
   end
 
   local editing = settingsOpen
-  for i = 1, MAX_TASKS do
-    local row = win.rows[i]
-    local t = tasks[i]
+  local wd = todayWeekday()
+  local DAY_LETTERS = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" }
+  for slot = 1, MAX_TASKS do
+    local row = win.rows[slot]
+    local i = shown[slot]
+    row.ti = i
+    local t = i and tasks[i] or nil
     local visible = showList and t ~= nil
-    local ry = y + (i - 1) * ROW_H
+    local ry = y + (slot - 1) * ROW_H
     place(row.check, 12, ry, visible)
     place(row.took, WIN_W - 64, ry, visible and not editing and t.took ~= nil and (t.count or 0) > 0)
     place(row.up, WIN_W - 70, ry + 1, visible and editing)
@@ -774,18 +873,35 @@ local function redraw()
       local times = t.times or 1
       local label = t.name
       if times > 1 then label = label .. "  " .. (t.count or 0) .. "/" .. times end
-      if editing and t.daily then label = label .. "  (daily)" end
+      if editing then
+        local tags = {}
+        if t.daily then tags[#tags + 1] = "daily" end
+        if t.optional then tags[#tags + 1] = "optional" end
+        if t.quest ~= nil then tags[#tags + 1] = "quest" end
+        if (t.days or ALL_DAYS) ~= ALL_DAYS then
+          local ds = {}
+          for d = 0, 6 do if hasDay(t.days, d) then ds[#ds + 1] = DAY_LETTERS[d + 1] end end
+          tags[#tags + 1] = table.concat(ds, " ")
+        end
+        if #tags > 0 then label = label .. "  (" .. table.concat(tags, ", ") .. ")" end
+      end
       setCheck(row.check, t.done or ((t.count or 0) > 0 and "part"), label)
-      local c = (editing and editIndex == i) and GOLD or (t.done and FADED or BRIGHT)
+      local c = (editing and editIndex == i) and GOLD
+        or (t.done and FADED or (t.optional and DIM or BRIGHT))
+      if editing and wd ~= nil and not hasDay(t.days, wd) and editIndex ~= i then c = FADED end
       setColor(row.check, c)
       if t.took ~= nil and (t.count or 0) > 0 then row.took:SetText(shortTime(t.took)) end
     end
   end
-  place(win.empty, 12, y, showList and count == 0)
-  if showList then y = y + math.max(count, 1) * ROW_H end
+  place(win.empty, 12, y, showList and nShown == 0)
+  if nShown == 0 then
+    win.empty:SetText(#tasks == 0 and "No tasks yet. Click the cog to add some."
+      or "Nothing scheduled for today.")
+  end
+  if showList then y = y + math.max(nShown, 1) * ROW_H end
 
   if minimized then
-    win:SetExtent(WIN_W, math.max(HEADER_H, timersBottom + 4))
+    win:SetExtent(WIN_W, HEADER_H)
   else
     win:SetExtent(WIN_W, y + BOTTOM_PAD)
   end
@@ -807,7 +923,11 @@ local function redraw()
       win.modeBox:SetText(resetMode() == "reset" and "When: right at the daily reset"
         or "When: next login after the daily reset")
       setCheck(win.lockBox, settings.locked == true, "Lock window position")
-      setCheck(win.chatBox, settings.chatPause == true, "Chat message when timers pause")
+      setCheck(win.optionalBox, newOptional, "Optional (not counted in the total)")
+      for d = 0, 6 do
+        setColor(win.dayToggles[d + 1], hasDay(newDays, d) and P.link or { 0.55, 0.52, 0.48 })
+      end
+      win.questBox:SetText("Daily quest: " .. (newQuest == nil and "none" or knownTitle(newQuest)))
       if editIndex ~= nil and tasks[editIndex] ~= nil then
         win.addHint:SetText("Edit (click the task again to cancel)")
         setButtonText(win.addButton, "Save")
@@ -842,7 +962,7 @@ end
 local function cancelEdit()
   editIndex = nil
   newIsDaily = true -- new tasks are daily unless you untick it
-  newTimes = 1
+  newTimes, newDays, newOptional, newQuest = 1, ALL_DAYS, false, nil
   pcall(function() win.edit:SetText("") end)
 end
 
@@ -857,6 +977,7 @@ local function submitTask()
     t.name = text
     t.daily = newIsDaily
     t.times = newTimes
+    t.days, t.optional, t.quest = newDays, newOptional, newQuest
     setCount(t, t.count or 0)
     cancelEdit()
   else
@@ -864,10 +985,9 @@ local function submitTask()
       info("The list is full (" .. MAX_TASKS .. " tasks). Remove one first.")
       return
     end
-    tasks[#tasks + 1] = { name = text, done = false, daily = newIsDaily, times = newTimes, count = 0 }
-    newIsDaily = true
-    newTimes = 1
-    pcall(function() win.edit:SetText("") end)
+    tasks[#tasks + 1] = { name = text, done = false, daily = newIsDaily, times = newTimes, count = 0,
+      days = newDays, optional = newOptional, quest = newQuest }
+    cancelEdit()
   end
   saveTasks()
   redraw()
@@ -1040,6 +1160,18 @@ local function toggleOffByDefault(key)
   redraw()
 end
 
+-- Records how long a tick took (time since the previous tick or session start)
+local function markTook(t)
+  if (t.count or 0) > 0 then
+    t.took = sessionSecs - lastTaskMark
+    lastTaskMark = sessionSecs
+    saveSession()
+    updateTimers()
+  else
+    t.took = nil
+  end
+end
+
 local function clickTask(i)
   local t = tasks[i]
   if t == nil then return end
@@ -1051,6 +1183,7 @@ local function clickTask(i)
       editIndex = i
       newIsDaily = t.daily == true
       newTimes = t.times or 1
+      newDays, newOptional, newQuest = t.days or ALL_DAYS, t.optional == true, t.quest
       pcall(function() win.edit:SetText(t.name) end)
     end
     redraw()
@@ -1058,17 +1191,28 @@ local function clickTask(i)
   end
   -- Each click counts one more time; clicking a finished task starts it over
   if t.done then setCount(t, 0) else setCount(t, (t.count or 0) + 1) end
-  if (t.count or 0) > 0 then
-    -- How long since the previous tick (or session start)
-    t.took = sessionSecs - lastTaskMark
-    lastTaskMark = sessionSecs
-    saveSession()
-    updateTimers()
-  else
-    t.took = nil
-  end
+  markTook(t)
   saveTasks()
   redraw()
+end
+
+-- Linked daily quests: tick the task once the game says the quest is done today
+local function checkQuests()
+  local changed = false
+  for _, t in ipairs(tasks) do
+    if t.quest ~= nil and not t.done then
+      local ok, isDone = pcall(function() return api.Quest:IsCompleted(t.quest) end)
+      if ok and isDone == true then
+        setCount(t, t.times or 1)
+        markTook(t)
+        changed = true
+      end
+    end
+  end
+  if changed then
+    saveTasks()
+    redraw()
+  end
 end
 
 local function moveTask(i, d)
@@ -1094,7 +1238,7 @@ end
 
 local function setAll(done)
   for _, t in ipairs(tasks) do
-    setCount(t, done and (t.times or 1) or 0)
+    if isToday(t) then setCount(t, done and (t.times or 1) or 0) end
   end
   saveTasks()
   redraw()
@@ -1115,8 +1259,16 @@ local function toggleSettings()
     return
   end
   settingsOpen = true
-  if editIndex == nil then newIsDaily = true; newTimes = 1 end
+  if editIndex == nil then
+    newIsDaily, newTimes, newDays, newOptional, newQuest = true, 1, ALL_DAYS, false, nil
+  end
   if settings.minimized == true then settings.minimized = false end
+  redraw()
+end
+
+local function toggleTimers()
+  settings.timersHidden = not (settings.timersHidden == true)
+  api.SaveSettings()
   redraw()
 end
 
@@ -1178,7 +1330,7 @@ local function createSettings(w)
   -- The game's own window (title bar, close button, Esc closes it) like the Timers
   -- addon; our dark panel if that isn't available.
   local TOP = 44
-  local height = TOP + 478
+  local height = TOP + 524
   local okNative, p = pcall(function()
     local x = api.Interface:CreateWindow("taskmasterSettings", "Taskmaster", PANEL_W, height)
     pcall(function() x:SetTitle("Taskmaster") end)
@@ -1201,7 +1353,7 @@ local function createSettings(w)
     end)
   else
     TOP = 34
-    height = TOP + 478
+    height = TOP + 524
     p = api.Interface:CreateEmptyWindow("taskmasterSettings")
     p:SetExtent(PANEL_W, height)
     createBackground(p)
@@ -1264,10 +1416,54 @@ local function createSettings(w)
     newTimes = newTimes % MAX_TIMES + 1
     redraw()
   end, "For tasks you do more than once. Each click in the list counts one. Click to change")
-  lbl("taskmasterSetHint1", 16, y + 140, PANEL_W - 32, "Click a task in the list to edit it.")
-  lbl("taskmasterSetHint2", 16, y + 158, PANEL_W - 32, "Use the arrows to reorder, x to remove.")
+  w.optionalBox = check("taskmasterOptional", 16, y + 140, PANEL_W - 32, function()
+    newOptional = not newOptional
+    redraw()
+  end, "Optional tasks don't count toward the done/total count")
+  -- Weekdays: one small toggle per day
+  lbl("taskmasterDaysName", 16, y + 162, 40, "Days:")
+  w.dayToggles = {}
+  local LETTERS = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" }
+  for d = 0, 6 do
+    local dd = d
+    w.dayToggles[d + 1] = lbl("taskmasterDay" .. d, 58 + d * 32, y + 162, 30, LETTERS[d + 1], P.link,
+      function()
+        local bit = 2 ^ dd
+        if hasDay(newDays, dd) then
+          if newDays - bit > 0 then newDays = newDays - bit end -- keep at least one day
+        else
+          newDays = newDays + bit
+        end
+        redraw()
+      end, "Show this task on these days only. Click a day to switch it")
+  end
+  w.questBox = lbl("taskmasterQuest", 16, y + 184, PANEL_W - 32, nil, P.link, function()
+    -- cycle: none, then each quest the game has told us about
+    local nextQ = nil
+    if newQuest == nil then
+      if knownQuests[1] then nextQ = knownQuests[1].id end
+    else
+      for k, q in ipairs(knownQuests) do
+        if q.id == newQuest then nextQ = knownQuests[k + 1] and knownQuests[k + 1].id or nil end
+      end
+    end
+    newQuest = nextQ
+    if newQuest ~= nil then
+      local cur = ""
+      pcall(function() cur = win.edit:GetText() or "" end)
+      if trim(cur) == "" then pcall(function() win.edit:SetText(knownTitle(newQuest)) end) end
+    end
+    redraw()
+  end, function()
+    if #knownQuests == 0 then
+      return "Accept or turn in a daily quest first, then it can be picked here"
+    end
+    return "Ticks the task by itself when you turn in this quest. Click to change"
+  end)
+  lbl("taskmasterSetHint1", 16, y + 206, PANEL_W - 32, "Click a task in the list to edit it.")
+  lbl("taskmasterSetHint2", 16, y + 224, PANEL_W - 32, "Arrows reorder tasks, the bin removes one.")
 
-  y = y + 188
+  y = y + 254
   heading("taskmasterSetTimers", y, "Timers")
   w.showDayBox = check("taskmasterShowDay", 16, y + 26, 80, function() toggleOnByDefault("showDay") end,
     "Play time today, all sessions")
@@ -1279,10 +1475,8 @@ local function createSettings(w)
     "Offline this long or less keeps the session going. Click to change")
   w.idleBox = lbl("taskmasterIdle", 16, y + 88, PANEL_W - 32, nil, P.link, cycleIdle,
     "Timers pause after this long without moving, clicking or casting. Click to change")
-  w.chatBox = check("taskmasterChat", 16, y + 108, PANEL_W - 32, function() toggleOffByDefault("chatPause") end,
-    "Post a chat line when timers pause or resume")
 
-  y = y + 138
+  y = y + 118
   heading("taskmasterSetWindow", y, "Window")
   w.lockBox = check("taskmasterLock", 16, y + 26, PANEL_W - 32, function() toggleOffByDefault("locked") end,
     "Stops the window from being dragged")
@@ -1362,6 +1556,12 @@ local function createWindow()
     tex:AddAnchor("TOPLEFT", icon, 0, 0)
     w.clock = icon
   end)
+  if w.clock ~= nil then
+    onClickSafe(w.clock, "clock", toggleTimers)
+    main(w.clock, function()
+      return settings.timersHidden == true and "Show timers" or "Hide timers"
+    end)
+  end
   w.title = addLabel(w, "taskmasterTitle", w.clock and 36 or 12, 10, 150, 18)
   pcall(function() w.title.style:SetFontSize(FONT_SIZE.LARGE) end)
   enableDrag(w.title, w)
@@ -1443,19 +1643,18 @@ local function createWindow()
   end)
 
   w.allBox = main(addLabel(w, "taskmasterAllBox", 12, LIST_TOP, 160, 18, function()
-    setAll(doneCount() < #tasks)
+    setAll(not allShownDone())
   end), function()
-    return doneCount() < #tasks and "Tick all tasks" or "Untick all tasks"
+    return allShownDone() and "Untick all of today's tasks" or "Tick all of today's tasks"
   end)
   makeCheckable(w.allBox)
   addBacking(w, w.allBox)
 
   w.rows = {}
   for i = 1, MAX_TASKS do
-    local idx = i
     local row = {}
     row.check = main(addLabel(w, "taskmasterTask" .. i, 12, LIST_TOP, WIN_W - 90, 18,
-      function() clickTask(idx) end))
+      function() if row.ti then clickTask(row.ti) end end))
     makeCheckable(row.check)
     addBacking(w, row.check)
     pcall(function() row.check.style:SetEllipsis(true) end) -- long names end in "..."
@@ -1464,11 +1663,11 @@ local function createWindow()
     pcall(function() row.took.style:SetAlign(ALIGN.RIGHT) end)
     setColor(row.took, DIM)
     row.up = main(iconButton(w, "taskmasterUp" .. i, skin(BUTTON_BASIC, "SLIDER_UP"), { 16, 16 },
-      function() moveTask(idx, -1) end, "^", GOLD), "Move up")
+      function() if row.ti then moveTask(row.ti, -1) end end, "^", GOLD), "Move up")
     row.down = main(iconButton(w, "taskmasterDown" .. i, skin(BUTTON_BASIC, "SLIDER_DOWN"), { 16, 16 },
-      function() moveTask(idx, 1) end, "v", GOLD), "Move down")
+      function() if row.ti then moveTask(row.ti, 1) end end, "v", GOLD), "Move down")
     row.remove = main(iconButton(w, "taskmasterRemove" .. i, skin(BUTTON_BASIC, "REMOVE"), { 18, 18 },
-      function() removeTask(idx) end, "x", RED), "Remove task")
+      function() if row.ti then removeTask(row.ti) end end, "x", RED), "Remove task")
     for _, part in ipairs({ row.up, row.down, row.remove }) do part:Show(false) end
     w.rows[i] = row
   end
@@ -1512,6 +1711,11 @@ local function onUpdate(_, dt)
     local okT, errT = pcall(updateTimers)
     if not okT then reportError("timers", errT) end
   end
+  sinceQuest = sinceQuest + dt
+  if sinceQuest >= QUEST_CHECK_MS then
+    sinceQuest = 0
+    pcall(checkQuests)
+  end
   sinceSave = sinceSave + dt
   if sinceSave >= SAVE_EVERY_MS then
     sinceSave = 0
@@ -1525,13 +1729,32 @@ local function onUpdate(_, dt)
   end
 end
 
--- First run after a rename: copy tasks and settings from the addon's old name
+-- A quest was accepted, updated or turned in: remember it for linking, link any
+-- task with the same name, then check whether linked tasks are now done.
+onQuestEvent = function(qType)
+  local id = tonumber(qType)
+  if id == nil then return end
+  rememberQuest(id)
+  local title = knownTitle(id)
+  local linked = false
+  for _, t in ipairs(tasks) do
+    if t.quest == nil and string.lower(t.name) == string.lower(title) then
+      t.quest = id
+      linked = true
+    end
+  end
+  if linked then saveTasks() end
+  checkQuests()
+  if settingsOpen then redraw() end
+end
+
 local function OnLoad()
   settings = api.GetSettings(SETTINGS_ID)
   -- Fresh activity state on every login / character switch
   pausedWhy, lastPos, lastActivity = nil, nil, clockSecs
   loadTasks()
   local file = readSessionFile()
+  loadKnownQuests(file.quests)
   daySecs = tonumber(file.daySecs) or 0
   dayKey = tonumber(file.day)
   local today = currentResetDay()
@@ -1561,8 +1784,11 @@ local function OnLoad()
       if a1 == "player" then markActive() end
     elseif event == "SPELLCAST_START" then
       if a3 == "player" then markActive() end
+    elseif event == "QUEST_CONTEXT_UPDATED" then
+      pcall(onQuestEvent, a1)
     end
   end)
+  pcall(function() win:RegisterEvent("QUEST_CONTEXT_UPDATED") end)
   for _, e in ipairs(ACTIVITY_EVENTS) do
     pcall(function() win:RegisterEvent(e) end)
   end
@@ -1571,7 +1797,8 @@ local function OnLoad()
   pcall(updateTimers)
   -- One chat line per play session, not on every character switch or reload
   if not resumed then
-    info("Loaded. " .. doneCount() .. "/" .. #tasks .. " tasks done.")
+    local d, n = progress()
+    info("Loaded. " .. d .. "/" .. n .. " tasks done today.")
   end
   if nowDaySec() == nil then
     reportError("session", "the game clock isn't readable (" .. type(lastClockRaw) .. ": "

@@ -7,6 +7,8 @@ Back to chorin'!
 
 - **Your own task list** (up to 25 tasks) with a done / total count and a progress bar.
 - **Daily tasks** untick themselves at the daily reset (midnight US Eastern, the server reset).
+- **Daily quests** can be linked to a task, which then ticks itself when you turn the quest in.
+- Tasks can be set for **certain weekdays** only, and marked **optional** so they don't count toward the total.
 - **Today**, **Session** and **Since last task** timers. Each ticked task shows how long it took.
 - The session carries on across **character switches** and short **disconnects or crashes**.
 - Timers **pause** while you're Away or idle.
@@ -16,7 +18,8 @@ Back to chorin'!
 ## Using it
 
 - **Tick a task:** click it. **All** at the top ticks everything, or unticks everything once all are done.
-- **Cog:** opens Settings. The icon next to it minimizes the window to the title and timers.
+- **Cog:** opens Settings. The icon next to it minimizes the window to just its title bar.
+- **Clock icon:** shows or hides the timers.
 - **Move:** hold Shift and drag the title. You can lock the position in Settings.
 
 ### Settings
@@ -25,17 +28,19 @@ Back to chorin'!
 - Type a name and click **Add** (or press Enter).
 - **Untick at daily reset (midnight ET)** is on by default. Untick it before adding a one-off task.
 - **Repeat** (once up to 5x) is for tasks you do more than once a day. Each click in the list counts one (shown as 1/3, 2/3...), and the task is done when it reaches the total. Clicking a finished task starts it over.
+- **Optional** tasks still show in the list but don't count toward the done/total count.
+- **Days** (Mo to Su): a task only shows on the days that are lit. All days are on by default.
+- **Daily quest** links the task to a quest, and the task ticks itself once you turn that quest in. Click it to cycle through quests you've recently accepted or turned in. A task whose name matches a quest's name exactly is linked automatically.
 - **When** picks when daily tasks untick:
   - **Next login after the daily reset** (default): playing through midnight keeps your ticks until your next session.
   - **Right at the daily reset**: ticks clear at midnight even mid-session.
-- While Settings is open, each task shows **move up / move down / remove** buttons. Click a task to load it for **editing** (name, daily, times), change it, then click **Save**. Click the task again to cancel.
+- While Settings is open, each task shows **move up / move down / remove** buttons. Click a task to load it for **editing**, change it, then click **Save**. Click the task again to cancel.
 
 **Timers**
 - Show or hide **Today**, **Session** and **Since last task**.
 - **Disconnect grace period** (5 / 10 / 15 / 30 / 60 min, default 15): if you're back within this time after a disconnect, crash or logout, your session continues. Only time with the game running counts.
 - **Idle pause** (off / 5 / 10 / 15 / 30 min, default 10): timers pause after this long without moving, clicking or casting. The idle minutes before the pause still count. Long crafting or fishing without moving may count as idle, so raise it or turn it off if needed.
 - Timers also pause while you have an "Away" or "AFK" buff.
-- **Chat message when timers pause** is off by default.
 - The reset button next to Session starts a new session.
 
 **Window**
