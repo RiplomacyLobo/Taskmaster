@@ -7,7 +7,7 @@ Back to chorin'!
 
 - **Your own task list** (up to 25 tasks) with a done / total count and a progress bar.
 - **Daily tasks** untick themselves at the daily reset (midnight US Eastern, the server reset).
-- **Daily quests** can be linked to a task, which then ticks itself when you turn the quest in.
+- **Daily quests** can be linked to a task, which then ticks itself when you turn them in. One task can cover a whole chain, like all three Crimson Omens, under any name you like.
 - Tasks can be set for **certain weekdays** only, and marked **optional** so they don't count toward the total.
 - **Today**, **Session** and **Since last task** timers. Each ticked task shows how long it took.
 - The session carries on across **character switches** and short **disconnects or crashes**.
@@ -30,7 +30,7 @@ Back to chorin'!
 - **Repeat** (once up to 5x) is for tasks you do more than once a day. Each click in the list counts one (shown as 1/3, 2/3...), and the task is done when it reaches the total. Clicking a finished task starts it over.
 - **Optional** tasks still show in the list but don't count toward the done/total count.
 - **Days** (Mo to Su): a task only shows on the days that are lit. All days are on by default.
-- **Daily quest** links the task to a daily quest, and the task ticks itself once you turn that quest in. Start typing a quest's name in the task name box, and matching quests appear below it. Click one to link it. Click the linked quest's name to unlink it. A new task named exactly like a daily quest is linked automatically. Daily contracts (family, guild, gathering and so on) are learned the first time the game shows them to you. A task named like the start of a contract, such as **Family Quest** or **Guild**, ticks itself when any contract starting with that name followed by a colon is done, for example "Family Quest: Local Stew".
+- **Daily quests** link the task to one or more daily quests, and the task ticks itself once all of them are turned in. Start typing a quest's name in the task name box, and matching quests appear below it. Click one to link it; the box clears so you can search for the next one (up to 6). Then type your own name for the task, such as **CR** or **Mining daily**, and click Add. If you leave the name empty, the first quest's name is used. Click the linked quests line to unlink them. A new task named exactly like a daily quest is linked automatically. Daily contracts (family, guild, gathering and so on) are learned the first time the game shows them to you. A task named like the start of a contract, such as **Family Quest** or **Guild**, ticks itself when any contract starting with that name followed by a colon is done, for example "Family Quest: Local Stew".
 - **When** picks when daily tasks untick:
   - **Next login after the daily reset** (default): playing through midnight keeps your ticks until your next session.
   - **Right at the daily reset**: ticks clear at midnight even mid-session.

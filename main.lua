@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.2.4",
+  version = "1.3.0",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -72,7 +72,8 @@ local newTimes = 1       -- how many ticks a new task needs (1-5)
 local ALL_DAYS = 127     -- bit 0 = Monday ... bit 6 = Sunday
 local newDays = ALL_DAYS -- the weekday buttons in Settings
 local newOptional = false
-local newQuest = nil     -- quest id a new task is linked to
+local newQuest = nil     -- list of quest ids a new task is linked to (nil = none)
+local MAX_LINKS = 6
 local knownQuests = {}   -- { { id = n, title = "..." } }, most recent first
 local onQuestEvent       -- defined near OnLoad
 local QUEST_RESULTS = 5
@@ -133,10 +134,14 @@ local function loadTasks()
       -- count, d/-, times, o/-, 3-digit weekday mask, quest id (may be empty), ";",
       -- seconds (may be empty), "|", name
       local c, d, tm, o, dm, q, secs, rest =
-        string.match(line, "^(%d)([d-])(%d)([o-])(%d%d%d)(%d*);(%d*)|(.*)$")
+        string.match(line, "^(%d)([d-])(%d)([o-])(%d%d%d)([%d,]*);(%d*)|(.*)$")
       if c ~= nil then
         count, daily, times = tonumber(c) or 0, d == "d", tonumber(tm) or 1
-        optional, days, quest = o == "o", tonumber(dm) or ALL_DAYS, tonumber(q)
+        optional, days = o == "o", tonumber(dm) or ALL_DAYS
+        for id in string.gmatch(q or "", "%d+") do
+          quest = quest or {}
+          quest[#quest + 1] = tonumber(id)
+        end
         took = tonumber(secs)
         name = trim(rest)
       else
@@ -172,13 +177,20 @@ local function loadTasks()
   end
 end
 
+local function questIds(list)
+  if list == nil then return "" end
+  local ids = {}
+  for k, id in ipairs(list) do ids[k] = tostring(math.floor(id)) end
+  return table.concat(ids, ",")
+end
+
 local function saveTasks()
   local parts = {}
   for i, t in ipairs(tasks) do
     local took = ((t.count or 0) > 0 and t.took ~= nil) and tostring(math.floor(t.took)) or ""
     parts[i] = tostring(t.count or 0) .. (t.daily and "d" or "-") .. tostring(t.times or 1)
       .. (t.optional and "o" or "-") .. string.format("%03d", t.days or ALL_DAYS)
-      .. (t.quest ~= nil and tostring(math.floor(t.quest)) or "") .. ";" .. took .. "|" .. t.name
+      .. questIds(t.quest) .. ";" .. took .. "|" .. t.name
   end
   settings.taskFormat = 5
   settings.tasks = table.concat(parts, "\n")
@@ -419,6 +431,21 @@ local function questDone(id)
   return false
 end
 
+local function allQuestsDone(list)
+  if list == nil or #list == 0 then return false end
+  for _, id in ipairs(list) do
+    if not questDone(id) then return false end
+  end
+  return true
+end
+
+local function hasQuest(list, id)
+  for _, q in ipairs(list or {}) do
+    if q == id or (questGroupOf[q] ~= nil and questGroupOf[q] == questGroupOf[id]) then return true end
+  end
+  return false
+end
+
 local function findQuestByName(name)
   if questList == nil then buildQuestList() end
   local n = string.lower(trim(name or ""))
@@ -435,6 +462,13 @@ local function knownTitle(id)
   for _, q in ipairs(knownQuests) do if q.id == id then return q.title end end
   return questTitle(id) or ("quest " .. tostring(id))
 end
+
+local function linkedNames(list)
+  local names = {}
+  for k, id in ipairs(list or {}) do names[k] = knownTitle(id) end
+  return table.concat(names, ", ")
+end
+
 
 local function saveSession()
   local d, sec = nowDaySec()
@@ -885,9 +919,11 @@ local function updateQuestResults(force)
   lastSearchText = typed
   shownResults = {}
   local total = 0
-  local linkedTitle = newQuest ~= nil and string.lower(knownTitle(newQuest)) or nil
-  if #typed >= 2 and string.lower(typed) ~= linkedTitle then
-    local matches = questChoices(typed, nil)
+  if #typed >= 2 and (newQuest == nil or #newQuest < MAX_LINKS) then
+    local matches = {}
+    for _, q in ipairs(questChoices(typed, nil)) do
+      if not hasQuest(newQuest, q.id) then matches[#matches + 1] = q end
+    end
     total = #matches
     for k = 1, math.min(QUEST_RESULTS, total) do shownResults[k] = matches[k] end
   end
@@ -1044,8 +1080,8 @@ local function redraw()
       for d = 0, 6 do
         setColor(win.dayToggles[d + 1], hasDay(newDays, d) and P.link or { 0.55, 0.52, 0.48 })
       end
-      win.questBox:SetText(newQuest == nil and "Daily quest: none"
-        or ("Daily quest: " .. knownTitle(newQuest) .. "  (unlink)"))
+      win.questBox:SetText(newQuest == nil and "Daily quests: none"
+        or ("Quests: " .. linkedNames(newQuest) .. "  (unlink)"))
       updateQuestResults(true)
       if editIndex ~= nil and tasks[editIndex] ~= nil then
         win.addHint:SetText("Edit (click the task again to cancel)")
@@ -1089,9 +1125,13 @@ local function submitTask()
   local text = ""
   pcall(function() text = win.edit:GetText() or "" end)
   text = trim(string.gsub(text, "[\r\n]", " "))
+  if text == "" and newQuest ~= nil then text = knownTitle(newQuest[1]) end -- no name: use the quest's
   if text == "" then return end
   if #text > MAX_NAME then text = string.sub(text, 1, MAX_NAME) end
-  if editIndex == nil and newQuest == nil then newQuest = findQuestByName(text) end -- named like a daily quest
+  if editIndex == nil and newQuest == nil then -- named like a daily quest
+    local id = findQuestByName(text)
+    if id ~= nil then newQuest = { id } end
+  end
   if editIndex ~= nil and tasks[editIndex] ~= nil then
     local t = tasks[editIndex]
     t.name = text
@@ -1303,7 +1343,9 @@ local function clickTask(i)
       editIndex = i
       newIsDaily = t.daily == true
       newTimes = t.times or 1
-      newDays, newOptional, newQuest = t.days or ALL_DAYS, t.optional == true, t.quest
+      newDays, newOptional = t.days or ALL_DAYS, t.optional == true
+      newQuest = nil
+      for _, id in ipairs(t.quest or {}) do newQuest = newQuest or {}; newQuest[#newQuest + 1] = id end
       pcall(function() win.edit:SetText(t.name) end)
     end
     redraw()
@@ -1335,7 +1377,7 @@ end
 local function checkQuests()
   local changed = false
   for _, t in ipairs(tasks) do
-    if not t.done and ((t.quest ~= nil and questDone(t.quest))
+    if not t.done and ((t.quest ~= nil and allQuestsDone(t.quest))
         or (t.quest == nil and prefixQuestDone(t.name))) then
       do
         setCount(t, t.times or 1)
@@ -1580,8 +1622,8 @@ local function createSettings(w)
       redraw()
     end
   end, function()
-    if newQuest ~= nil then return "Linked: the task ticks itself when you turn this in. Click to unlink" end
-    return "Type part of a daily quest's name in the box above, then click it in the list"
+    if newQuest ~= nil then return "The task ticks itself once all of these are turned in. Click to unlink them all" end
+    return "Type part of a daily quest's name in the box above, then click it in the list. You can link several"
   end)
   -- Search results: up to 5 quests matching the name box, shown where the hints are
   w.questResults = {}
@@ -1591,17 +1633,19 @@ local function createSettings(w)
       function()
         local q = shownResults[kk]
         if q == nil then return end
-        newQuest = q.id
-        pcall(function() win.edit:SetText(q.title) end)
+        newQuest = newQuest or {}
+        if #newQuest < MAX_LINKS and not hasQuest(newQuest, q.id) then newQuest[#newQuest + 1] = q.id end
+        -- clear the box so the next quest can be searched or your own name typed
+        pcall(function() win.edit:SetText("") end)
         lastSearchText = nil
         redraw()
-      end, "Link this quest")
+      end, "Link this quest. Link more, then type your own name for the task")
     pcall(function() w.questResults[k].style:SetEllipsis(true) end)
   end
   w.questMore = lbl("taskmasterQuestMore", 26, y + 204 + QUEST_RESULTS * 18, PANEL_W - 42, nil, P.text)
   w.hint1 = lbl("taskmasterSetHint1", 16, y + 206, PANEL_W - 32, "Click a task in the list to edit it.")
   w.hint2 = lbl("taskmasterSetHint2", 16, y + 224, PANEL_W - 32, "Arrows reorder tasks, the bin removes one.")
-  w.hint3 = lbl("taskmasterSetHint3", 16, y + 242, PANEL_W - 32, "Type a quest's name to link it.")
+  w.hint3 = lbl("taskmasterSetHint3", 16, y + 242, PANEL_W - 32, "Type a quest's name to link one or more.")
 
   y = y + 322
   heading("taskmasterSetTimers", y, "Timers")
@@ -1887,7 +1931,7 @@ onQuestEvent = function(qType, title)
   local linked = false
   for _, t in ipairs(tasks) do
     if t.quest == nil and string.lower(t.name) == string.lower(title) then
-      t.quest = id
+      t.quest = { id }
       linked = true
     end
   end
