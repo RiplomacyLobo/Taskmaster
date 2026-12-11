@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.13",
+  version = "1.5.14",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -72,7 +72,7 @@ local K = {
   TIMER_CHAR_W = 7.5,     -- rough width of a title-bar timer character
   TITLE_CHAR_W = 8.5,     -- rough width of a title character, for the shrunken title bar
   PANEL_SCALE_MS = 1000,  -- keep re-applying Size to Settings this long after it opens
-  PANEL_FRAME_TOP = 22,   -- how far the Settings frame sticks out above its reported top
+  PANEL_FRAME_TOP = 0,    -- how far the Settings frame sticks out above its reported top
   MAX_LINKS = 6,          -- quests per task
 }
 local S = {
