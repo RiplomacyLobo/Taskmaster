@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.16",
+  version = "1.6.0",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -84,6 +84,7 @@ local S = {
   placeTries = 0, placeX = nil, placeY = nil, lastAnchor = nil, gainX = nil, gainY = nil,
   clearAfterShift = false, -- a Shift+click linked a quest: clear the box once Shift is let go
   panelDX = -6, panelDY = 0,
+  lastSaveSig = nil,      -- what the session file last held, to skip identical writes
 }
 local tasks = {}       -- { { name = "...", done = true/false, daily = true/false, took = secs }, ... }
 local newIsDaily = true  -- the "Untick at daily reset" box in Settings
@@ -516,6 +517,12 @@ local function saveSession()
       return table.concat(lines, "\n")
     end)(),
   }
+  -- Skip the disk write when nothing changed (e.g. while idle or Away). The
+  -- last-seen time only needs to be roughly right, so it counts in minutes here.
+  local sig = table.concat({ data.daySecs, tostring(data.day), data.sessionSecs, data.lastTaskMark,
+    tostring(d), math.floor((tonumber(sec) or 0) / 60), data.quests }, ",")
+  if sig == S.lastSaveSig then return end
+  S.lastSaveSig = sig
   local ok, err = pcall(function() api.File:Write(SESSION_FILE, data) end)
   if not ok then
     reportError("session file", err)
