@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.2.0",
+  version = "1.2.1",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -872,9 +872,18 @@ local function showTip(widget, text)
         if lw > w then w = lw end
       end
     end
-    tooltip:SetExtent(w + 20, #parts * 16 + 12)
+    local h = #parts * 16 + 12
+    tooltip:SetExtent(w + 20, h)
     tooltip:RemoveAllAnchors()
-    tooltip:AddAnchor("BOTTOMLEFT", widget, "TOPLEFT", 0, -4)
+    -- above the widget, unless that would go off the top of the screen
+    local okY, _, y = pcall(function() return widget:GetEffectiveOffset() end)
+    local scale = 1
+    pcall(function() scale = tonumber(api.Interface:GetUIScale()) or 1 end)
+    if okY and type(y) == "number" and y < (h + 6) * scale then
+      tooltip:AddAnchor("TOPLEFT", widget, "BOTTOMLEFT", 0, 4)
+    else
+      tooltip:AddAnchor("BOTTOMLEFT", widget, "TOPLEFT", 0, -4)
+    end
     tooltip:Show(true)
   end)
 end
