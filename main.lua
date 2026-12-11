@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.4",
+  version = "1.4.5",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1817,7 +1817,7 @@ local function createWindow()
   w.cog = iconButton(w, "taskmasterCog", skin(BUTTON_CONTENTS, "APPELLATION"), nil, toggleSettings, "[O]", GOLD)
   pcall(function()
     w.cog:RemoveAllAnchors()
-    w.cog:AddAnchor("TOPRIGHT", w, -34, 6)
+    w.cog:AddAnchor("TOPRIGHT", w, -34, 9)
   end)
   main(w.cog, "Settings: add, rename, reorder or remove tasks")
 
