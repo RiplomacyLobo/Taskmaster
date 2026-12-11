@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.5",
+  version = "1.4.6",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1799,7 +1799,7 @@ local function createWindow()
   end)
 
   -- Compact timers in the title bar (Settings > Timers > Show in the title bar)
-  w.headTimers = main(addLabel(w, "taskmasterHeadTimers", w.clock and 36 or 12, 9, 150, 18), function()
+  w.headTimers = main(addLabel(w, "taskmasterHeadTimers", w.clock and 36 or 12, 10, 150, 18), function()
     local parts = {}
     if settings.showDay ~= false then parts[#parts + 1] = "Today " .. fmtTime(daySecs) end
     if settings.showSession == true then parts[#parts + 1] = "Session " .. fmtTime(sessionSecs) end
