@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.6.5",
+  version = "1.6.6",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1207,7 +1207,7 @@ local function redraw()
       local label = t.name
       if times > 1 then
         label = label .. "  " .. (t.count or 0) .. "/" .. times
-      elseif not t.done and t.quest ~= nil and #t.quest > 1 then
+      elseif not t.done and t.quest ~= nil and #t.quest > 1 and (t.questsDone or 0) > 0 then
         label = label .. "  " .. math.floor((t.questsDone or 0) * 100 / #t.quest + 0.5) .. "%"
       end
       if editing then
