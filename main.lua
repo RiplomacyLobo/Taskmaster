@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.2.1",
+  version = "1.2.2",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -885,10 +885,12 @@ local function showTip(widget, text)
       tooltip:AddAnchor("BOTTOMLEFT", widget, "TOPLEFT", 0, -4)
     end
     tooltip:Show(true)
+    S.tipOwner = widget
   end)
 end
 
 local function hideTip()
+  S.tipOwner = nil
   if tooltip ~= nil then pcall(function() tooltip:Show(false) end) end
 end
 
@@ -939,8 +941,32 @@ local function mouseInside(w)
   return ok and inside == true
 end
 
+-- A task row that appears under a resting mouse (e.g. after restoring the window)
+-- gets no OnEnter from the game, so task tooltips are also checked by position.
+S.pollRowTips = function()
+  if win == nil or win.rows == nil then return end
+  local found = nil
+  if settings.minimized ~= true then
+    for _, row in ipairs(win.rows) do
+      if row.ti ~= nil and tasks[row.ti] ~= nil and row.tipFn ~= nil and mouseInside(row.check) then
+        found = row
+        break
+      end
+    end
+  end
+  if found == S.polledRow then return end
+  if found ~= nil then
+    local text = found.tipFn()
+    if text ~= nil then showTip(found.check, text) end
+  elseif S.polledRow ~= nil and S.tipOwner == S.polledRow.check then
+    hideTip()
+  end
+  S.polledRow = found
+end
+
 local function updateHover()
   if win == nil then return end
+  pcall(S.pollRowTips)
   -- Nothing to change on hover when both opacities match: skip the work
   if pct("hoverOpacity") == pct("opacity") then return end
   local over = enteredByEvent or mouseInside(win)
@@ -2160,7 +2186,8 @@ local function createWindow()
   for i = 1, MAX_TASKS do
     local row = {}
     row.check = main(addLabel(w, "taskmasterTask" .. i, 12, LIST_TOP, WIN_W - 90, 18,
-      function() if row.ti then clickTask(row.ti) end end), function()
+      function() if row.ti then clickTask(row.ti) end end), function() return row.tipFn() end)
+    row.tipFn = function()
         local t = row.ti and tasks[row.ti]
         if t == nil or t.quest == nil or #t.quest == 0 then return nil end
         local out = {}
@@ -2168,7 +2195,7 @@ local function createWindow()
           out[#out + 1] = knownTitle(id) .. ":  " .. (questDone(id) and "Done" or "0/1")
         end
         return table.concat(out, "\n")
-      end)
+      end
     makeCheckable(row.check)
     addBacking(w, row.check)
     pcall(function() row.check.style:SetEllipsis(true) end) -- long names end in "..."
