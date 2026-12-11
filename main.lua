@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.10",
+  version = "1.5.11",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -84,7 +84,9 @@ local lastSearchText = nil
 local MAX_TIMES = 5
 local editIndex = nil    -- task being renamed in Settings, or nil when adding
 local panel               -- the Settings window
-local panelShown = false
+local panelShown = false   -- Settings visible to the player
+local panelLive = false    -- Settings window actually shown (it may be parked off screen)
+local panelNative = false  -- Settings is the game's own window
 -- Where the Settings window sits: its top-right corner at the task window's top-left.
 -- Size scales windows around their centre, which shifts the panel up and over the
 -- list, so after opening it the position is measured and nudged into place.
@@ -1166,13 +1168,38 @@ local function redraw()
   if panel ~= nil then
     if panelShown ~= settingsOpen then
       panelShown = settingsOpen
-      panel:Show(settingsOpen)
-      -- the game's window forgets its Size when it's shown again
-      -- (and its opening animation can reset it a moment later, so keep applying it)
-      if settingsOpen then
-        pcall(function() panel:SetScale((settings.uiScale or 100) / 100) end)
+      local scale = (settings.uiScale or 100) / 100
+      if settingsOpen and panelLive then
+        -- Still open from before, just parked out of sight: bring it back. Showing the
+        -- game's window again would replay its opening animation at 100% size.
+        pcall(function() panel:SetScale(scale) end)
+        pcall(function()
+          panel:RemoveAllAnchors()
+          panel:AddAnchor("TOPRIGHT", win, "TOPLEFT", panelDX, panelDY)
+        end)
+        pcall(function() panel:SetAlpha(1) end)
+        pcall(function() panel:SetCloseOnEscape(true) end)
+        panelFixTries = 8
+      elseif settingsOpen then
+        pcall(function() panel:SetScale(scale) end)
+        panel:Show(true)
+        panelLive = true
+        -- the game's window can reset its Size as it opens, so keep applying it
+        pcall(function() panel:SetScale(scale) end)
         panelScaleMs = PANEL_SCALE_MS
         panelFixTries = 8
+      elseif panelLive and panelNative then
+        -- Closing from the cog: park it invisibly off screen instead of hiding it,
+        -- and let Esc go to the game again
+        pcall(function() panel:SetAlpha(0) end)
+        pcall(function() panel:SetCloseOnEscape(false) end)
+        pcall(function()
+          panel:RemoveAllAnchors()
+          panel:AddAnchor("TOPLEFT", "UIParent", -5000, -5000)
+        end)
+      else
+        panel:Show(false)
+        panelLive = false
       end
     end
     if settingsOpen then
@@ -1644,9 +1671,11 @@ local function createSettings(w)
   end)
   if okNative and p ~= nil then
     P = NATIVE_P
+    panelNative = true
     -- The window's own close button and Esc hide it: keep our state in step
     pcall(function()
       p:SetHandler("OnHide", function()
+        panelLive = false
         if panelShown then
           panelShown = false
           if settingsOpen then
@@ -1850,6 +1879,7 @@ local function createSettings(w)
   p:AddAnchor("TOPRIGHT", w, "TOPLEFT", panelDX, panelDY)
   p:Show(false)
   panelShown = false
+  panelLive = false
 end
 
 local function createWindow()
@@ -2226,6 +2256,7 @@ local function OnUnload()
     end
   end
   win, panel, tooltip, settingsOpen, panelShown, editIndex = nil, nil, nil, false, false, nil
+  panelLive, panelNative = false, false
   lastBgAlpha, lastTimerText, timersDirty = nil, {}, true
 end
 
