@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.6.0",
+  version = "1.6.1",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -84,7 +84,8 @@ local S = {
   placeTries = 0, placeX = nil, placeY = nil, lastAnchor = nil, gainX = nil, gainY = nil,
   clearAfterShift = false, -- a Shift+click linked a quest: clear the box once Shift is let go
   panelDX = -6, panelDY = 0,
-  lastSaveSig = nil,      -- what the session file last held, to skip identical writes
+  lastSaveSig = nil,
+  dragging = false,       -- a Shift+drag is moving the window      -- what the session file last held, to skip identical writes
 }
 local tasks = {}       -- { { name = "...", done = true/false, daily = true/false, took = secs }, ... }
 local newIsDaily = true  -- the "Untick at daily reset" box in Settings
@@ -1684,12 +1685,18 @@ local function enableDrag(handle, w)
   handle:EnableDrag(true)
   handle:SetHandler("OnDragStart", function()
     if settings.locked == true then return end
+    -- Shift must be held, so clicking tasks or icons never moves the window by accident
+    local shift = false
+    pcall(function() shift = api.Input:IsShiftKeyDown() == true end)
+    if not shift then return end
+    S.dragging = true
     w:StartMoving()
     api.Cursor:ClearCursor()
     api.Cursor:SetCursorImage(CURSOR_PATH.MOVE, 0, 0)
   end)
   handle:SetHandler("OnDragStop", function()
-    if settings.locked == true then return end
+    if settings.locked == true or not S.dragging then return end
+    S.dragging = false
     w:StopMovingOrSizing()
     api.Cursor:ClearCursor()
     local ok, x, y = pcall(function() return w:GetOffset() end)
