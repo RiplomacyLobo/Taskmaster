@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.1",
+  version = "1.4.2",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -83,6 +83,11 @@ local MAX_TIMES = 5
 local editIndex = nil    -- task being renamed in Settings, or nil when adding
 local panel               -- the Settings window
 local panelShown = false
+-- Where the Settings window sits: its top-right corner at the task window's top-left.
+-- Size scales windows around their centre, which shifts the panel up and over the
+-- list, so after opening it the position is measured and nudged into place.
+local panelDX, panelDY = -6, 0
+local panelFixTries = 0
 local settingsOpen = false
 local currentResetDay -- defined with the daily reset code below
 local hovered = false
@@ -905,6 +910,7 @@ local function applyLook()
     lastScale = scale
     pcall(function() win:SetScale(scale / 100) end)
     if panel ~= nil then pcall(function() panel:SetScale(scale / 100) end) end
+    panelFixTries = 8
   end
 end
 
@@ -1454,6 +1460,7 @@ local function toggleSettings()
     return
   end
   settingsOpen = true
+  panelFixTries = 8
   if editIndex == nil then
     newIsDaily, newTimes, newDays, newOptional, newQuest = true, 1, ALL_DAYS, false, nil
   end
@@ -1732,7 +1739,7 @@ local function createSettings(w)
   slider("taskmasterHoverOpacity", y + 116, "Mouse-over", "hoverOpacity",
     "Background opacity while the mouse is over the window")
 
-  p:AddAnchor("TOPRIGHT", w, "TOPLEFT", -6, 0)
+  p:AddAnchor("TOPRIGHT", w, "TOPLEFT", panelDX, panelDY)
   p:Show(false)
   panelShown = false
 end
@@ -1911,8 +1918,35 @@ local function createWindow()
   return w
 end
 
+-- One nudge per frame until the Settings window lines up with the task window
+local function fixPanelPosition()
+  local wx, wy = win:GetEffectiveOffset()
+  local ww = win:GetEffectiveExtent()
+  local px, py = panel:GetEffectiveOffset()
+  local pw = panel:GetEffectiveExtent()
+  if wx == nil or px == nil or ww == nil or pw == nil or ww <= 0 then
+    panelFixTries = 0
+    return
+  end
+  local unit = ww / WIN_W -- screen pixels per layout unit, roughly
+  local dx = (wx - 6 * unit) - (px + pw)
+  local dy = wy - py
+  if math.abs(dx) < 2 and math.abs(dy) < 2 then
+    panelFixTries = 0
+    return
+  end
+  panelDX = panelDX + dx / unit
+  panelDY = panelDY + dy / unit
+  panel:RemoveAllAnchors()
+  panel:AddAnchor("TOPRIGHT", win, "TOPLEFT", panelDX, panelDY)
+end
+
 local function onUpdate(_, dt)
   dt = dt or 0
+  if panelFixTries > 0 and settingsOpen and panel ~= nil then
+    panelFixTries = panelFixTries - 1
+    if not pcall(fixPanelPosition) then panelFixTries = 0 end
+  end
   clockSecs = clockSecs + dt / 1000
   if pausedWhy == nil then
     sessionSecs = sessionSecs + dt / 1000
