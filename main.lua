@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.2",
+  version = "1.5.3",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -90,6 +90,7 @@ local panelShown = false
 -- list, so after opening it the position is measured and nudged into place.
 local panelDX, panelDY = -6, 0
 local panelFixTries = 0
+local PANEL_FRAME_TOP = 22 -- how far the Settings frame sticks out above its reported top
 local settingsOpen = false
 local currentResetDay -- defined with the daily reset code below
 local hovered = false
@@ -2015,7 +2016,8 @@ local function fixPanelPosition()
   end
   local unit = ww / WIN_W -- screen pixels per layout unit, roughly
   local dx = (wx - 6 * unit) - (px + pw)
-  local dy = wy - py
+  -- the game's window frame reaches a little above the size it reports
+  local dy = (wy + PANEL_FRAME_TOP * unit) - py
   if math.abs(dx) < 2 and math.abs(dy) < 2 then
     panelFixTries = 0
     return
