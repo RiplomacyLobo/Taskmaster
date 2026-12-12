@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.2.2",
+  version = "1.2.3",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1166,6 +1166,12 @@ local function redraw()
   local three = compact and settings.showDay ~= false and settings.showSession == true
     and settings.showTaskTimer ~= false
   local titleText = ((three or minimized) and "" or "TASKS  ") .. done .. "/" .. count
+  -- Compact title bar: drop "TASKS" when it would crowd the timers
+  if compact and not minimized and not three then
+    local head = lastTimerText.head or "0m | 0m"
+    local need = textWidth(win.headTimers, head, K.TIMER_CHAR_W) + 24 + textWidth(win.title, titleText, K.TITLE_CHAR_W)
+    if need > WIN_W - 62 - (win.clock and 36 or 12) then titleText = done .. "/" .. count end
+  end
   win.title:SetText(titleText)
   -- Minimized with the timers hidden, the title bar shrinks to fit its text
   -- (about K.TITLE_CHAR_W pixels per character, plus the clock, cog and minimize icons)
@@ -1559,7 +1565,7 @@ local function updateTimers()
     if settings.showTaskTimer ~= false then parts[#parts + 1] = shortTime(sessionSecs - lastTaskMark) end
     local before = lastTimerText.head
     set(win.headTimers, "head", table.concat(parts, " | "))
-    if settings.minimized == true and (before == nil or #before ~= #lastTimerText.head) then redraw() end
+    if before == nil or #before ~= #lastTimerText.head then redraw() end
   end
   if settings.showDay ~= false then set(win.dayLabel, "day", fmtTime(daySecs) .. paused) end
   if settings.showSession == true then set(win.sessionLabel, "session", fmtTime(sessionSecs) .. paused) end
