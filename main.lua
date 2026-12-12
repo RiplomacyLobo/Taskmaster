@@ -1166,11 +1166,11 @@ local function redraw()
   local three = compact and settings.showDay ~= false and settings.showSession == true
     and settings.showTaskTimer ~= false
   local titleText = ((three or minimized) and "" or "TASKS  ") .. done .. "/" .. count
-  -- Compact title bar: drop "TASKS" when it would crowd the timers
+  -- Compact title bar: drop "TASKS" only if it would actually touch the timers
   if compact and not minimized and not three then
     local head = lastTimerText.head or "0m | 0m"
-    local need = textWidth(win.headTimers, head, K.TIMER_CHAR_W) + 24 + textWidth(win.title, titleText, K.TITLE_CHAR_W)
-    if need > WIN_W - 62 - (win.clock and 36 or 12) then titleText = done .. "/" .. count end
+    local need = textWidth(win.headTimers, head, K.TIMER_CHAR_W) + 8 + textWidth(win.title, titleText, K.TITLE_CHAR_W)
+    if need > WIN_W - 58 - (win.clock and 36 or 12) then titleText = done .. "/" .. count end
   end
   win.title:SetText(titleText)
   -- Minimized with the timers hidden, the title bar shrinks to fit its text
@@ -1190,7 +1190,7 @@ local function redraw()
   -- The title box always starts after the clock (so it never covers the clock's
   -- click area); in compact mode it reaches to the cog and the count sits right-aligned
   local titleX = win.clock and 36 or 12
-  local titleW = compact and math.max(20, winW - (minimized and 36 or 62) - titleX) or 150
+  local titleW = compact and math.max(20, winW - (minimized and 36 or 58) - titleX) or 150
   if win.cog ~= nil and win.cog.cogShown ~= (not minimized) then
     win.cog.cogShown = not minimized
     pcall(function() win.cog:Show(not minimized) end)
