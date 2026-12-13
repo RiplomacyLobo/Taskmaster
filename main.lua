@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.3.2",
+  version = "1.3.3",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -2236,7 +2236,7 @@ local function createWindow()
     w.maxIcon:Show(false)
     b:Show(true)
     onClickSafe(b, "minimize", toggleMinimized)
-    K.uiSound(b, "bag")
+    K.uiSound(b, "quest_context_list")
     w.minButton = b
   end)
   if not okMin then
