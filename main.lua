@@ -829,8 +829,11 @@ local function applyBackground()
 end
 
 -- Tooltip: a small HUD-styled box (same art as the Timers addon's tooltip)
-local function createTooltip()
-  local t = api.Interface:CreateEmptyWindow("taskmasterTooltip")
+local function createTooltip(parent)
+  -- A child of the task window, so windows opened over the task list (like the
+  -- inventory) also cover its tooltips. Falls back to a window of its own.
+  local okC, t = pcall(function() return parent:CreateChildWidget("emptywidget", "taskmasterTooltip", 0, true) end)
+  if not okC or t == nil then t = api.Interface:CreateEmptyWindow("taskmasterTooltip") end
   pcall(function()
     local bg = t:CreateNinePartDrawable(TEXTURE_PATH.HUD, "background")
     bg:AddAnchor("TOPLEFT", t, 0, 0)
@@ -906,7 +909,7 @@ end
 local function hook(widget, tip, partOfMain)
   pcall(function()
     widget:SetHandler("OnEnter", function()
-      if partOfMain then enteredByEvent = true end
+      if partOfMain then enteredByEvent = true; S.claimed = true end
       local text = type(tip) == "function" and tip() or tip
       if text ~= nil then showTip(widget, text) end
     end)
@@ -946,7 +949,10 @@ end
 S.pollRowTips = function()
   if win == nil or win.rows == nil then return end
   local found = nil
-  if settings.minimized ~= true and win.curW ~= nil then
+  -- Only after the game has sent one of our parts a mouse-enter since the mouse
+  -- came over the window, so a window covering the list (inventory...) blocks it
+  if not mouseInside(win) then S.claimed = false end
+  if settings.minimized ~= true and win.curW ~= nil and S.claimed == true then
     -- mouse position in window units, from the window's rectangle on screen
     local ok, rx, ry = pcall(function()
       local mx, my = api.Input:GetMousePos()
@@ -2074,7 +2080,7 @@ local function createWindow()
   win = w
   w.backings = {}
   createBackground(w)
-  tooltip = createTooltip()
+  tooltip = createTooltip(w)
 
   local function main(widget, tip)
     hook(widget, tip, true)
