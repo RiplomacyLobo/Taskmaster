@@ -1177,6 +1177,7 @@ local function redraw()
   if S.pop ~= nil and S.pop.on ~= (timersVisible and popout) then
     S.pop.on = timersVisible and popout
     pcall(function() S.pop:Show(S.pop.on) end)
+    S.pop.rescale = 3 -- the size set before it first shows may not stick: set it again
     lastTimerText.pop = nil
   end
   local compact = timersOn and settings.headerTimers ~= false -- timers live in the title bar
@@ -1598,6 +1599,10 @@ local function updateTimers()
     if settings.showTaskTimer ~= false then parts[#parts + 1] = shortTime(sessionSecs - lastTaskMark) end
     local text = table.concat(parts, " | ")
     if popOn then
+      if (S.pop.rescale or 0) > 0 then
+        S.pop.rescale = S.pop.rescale - 1
+        pcall(function() S.pop:SetScale((settings.popScale or settings.uiScale or 100) / 100) end)
+      end
       if text == "" then text = "-" end
       local before = lastTimerText.pop
       set(S.pop.label, "pop", text)
