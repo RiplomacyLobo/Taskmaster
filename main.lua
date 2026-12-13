@@ -2403,7 +2403,7 @@ S.ding = function(prepareOnly)
     if prepareOnly then return end
     d:SetSounds("")
     d:Show(false)
-    d:SetSounds("skill_book") -- a window sound (button sounds like the tick ding don't play from windows)
+    d:SetSounds("achievement") -- a window sound (button sounds like the tick ding don't play from windows)
     d:Show(true)
   end)
 end
