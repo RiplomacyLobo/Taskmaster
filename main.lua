@@ -224,8 +224,10 @@ end
 local function setCount(t, n)
   local times = t.times or 1
   if n < 0 then n = 0 elseif n > times then n = times end
+  local was = t.done == true
   t.count = n
   t.done = n >= times
+  if t.done and not was then S.dingSoon = true end -- one ding per frame, however many
   if n == 0 then t.took = nil end
 end
 
@@ -1386,7 +1388,8 @@ local function redraw()
       win.timesBox:SetText("Repeat: " .. (newTimes == 1 and "once" or (newTimes .. "x")))
       win.modeBox:SetText(resetMode() == "reset" and "When: right at the daily reset"
         or "When: next login after the daily reset")
-      setCheck(win.lockBox, settings.locked == true, "Lock window position")
+      setCheck(win.lockBox, settings.locked == true, "Lock position")
+      setCheck(win.soundBox, settings.taskSound ~= false, "Ding when done")
       setCheck(win.optionalBox, newOptional, "Optional (not counted in the total)")
       for d = 0, 6 do
         -- none lit = every day; light the days to pick
@@ -2058,8 +2061,12 @@ local function createSettings(w)
 
   y = y + 158
   heading("taskmasterSetWindow", y, "Window")
-  w.lockBox = check("taskmasterLock", 16, y + 26, PANEL_W - 32, function() toggleOffByDefault("locked") end,
+  w.lockBox = check("taskmasterLock", 16, y + 26, 150, function() toggleOffByDefault("locked") end,
     "Stops the window from being dragged")
+  w.soundBox = check("taskmasterSound", 172, y + 26, PANEL_W - 188, function()
+    toggleOnByDefault("taskSound")
+    if settings.taskSound ~= false then S.ding() end -- a sample
+  end, "Plays a ding when a task is finished")
   w.sizeBox = lbl("taskmasterSize", 16, y + 48, PANEL_W - 32, nil, P.link, function()
     local steps = { 85, 100, 115, 130, 150 }
     local cur, nextV = settings.uiScale or 100, 100
@@ -2329,6 +2336,28 @@ local function fixPanelPosition()
   panel:AddAnchor("TOPRIGHT", win, "TOPLEFT", S.panelDX, S.panelDY)
 end
 
+-- Ding when a task is finished. The addon API can't play a sound directly, but a
+-- window plays its sound when it opens (the trick from the WorldSatNav addon), so a
+-- hidden 1x1 window is re-opened with the sound set on it.
+S.ding = function()
+  if settings.taskSound == false then return end
+  pcall(function()
+    if S.dingWin == nil then
+      local d = api.Interface:CreateEmptyWindow("taskmasterDing")
+      d:AddAnchor("TOPLEFT", "UIParent", 0, 0)
+      d:SetExtent(1, 1)
+      pcall(function() d:SetCloseOnEscape(false) end)
+      d:Show(false)
+      S.dingWin = d
+    end
+    local d = S.dingWin
+    d:SetSounds("")
+    d:Show(false)
+    d:SetSounds("auction_put_up")
+    d:Show(true)
+  end)
+end
+
 -- Pop-out timers: a small window of their own, placed by its saved spot
 S.createPop = function()
   local p = api.Interface:CreateEmptyWindow("taskmasterTimerPop")
@@ -2362,6 +2391,9 @@ end
 
 local function onUpdate(_, dt)
   dt = dt or 0
+  -- no dings for tasks that tick themselves while logging in
+  if (S.quietMs or 0) > 0 then S.quietMs = S.quietMs - dt; S.dingSoon = false end
+  if S.dingSoon then S.dingSoon = false; S.ding() end
   if S.needPlace then
     -- first frame after loading, or after Size changed: put the window back on
     -- its saved screen spot (or remember where it is if it has none yet)
@@ -2479,6 +2511,7 @@ local function OnLoad()
   local okC, errC = pcall(checkReset)
   if not okC then reportError("reset", errC) end
   if not resumed then pcall(applyPendingReset) end
+  S.quietMs, S.dingSoon = 8000, false
   win:SetHandler("OnUpdate", onUpdate)
   win:SetHandler("OnEvent", function(_, event, a1, a2, a3)
     if event == "MOUSE_DOWN" then
@@ -2522,14 +2555,14 @@ local function OnUnload()
     pcall(saveSession)
     api.SaveSettings()
   end
-  for _, x in ipairs({ tooltip, panel, S.pop, win }) do
+  for _, x in ipairs({ tooltip, panel, S.pop, S.dingWin, win }) do
     if x ~= nil then
       pcall(function() x:Show(false) end)
       pcall(function() api.Interface:Free(x) end)
     end
   end
   win, panel, tooltip, settingsOpen, panelShown, editIndex = nil, nil, nil, false, false, nil
-  S.panelLive, S.panelNative, S.pop = false, false, nil
+  S.panelLive, S.panelNative, S.pop, S.dingWin = false, false, nil, nil
   lastBgAlpha, lastTimerText, timersDirty = nil, {}, true
 end
 
