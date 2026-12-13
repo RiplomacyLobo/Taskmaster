@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.2.3",
+  version = "1.3.0",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1028,6 +1028,7 @@ local function applyLook()
     S.needPlace = true
     pcall(function() win:SetScale(scale / 100) end)
     if panel ~= nil then pcall(function() panel:SetScale(scale / 100) end) end
+    if S.pop ~= nil then pcall(function() S.pop:SetScale(scale / 100) end) end
     S.panelFixTries = 8
   end
 end
@@ -1166,7 +1167,14 @@ local function redraw()
   local done, count = progress()
   local shown = shownTasks()
 
-  local timersOn = settings.timersHidden ~= true
+  local timersVisible = settings.timersHidden ~= true
+  local popout = settings.timersPopout == true -- timers in their own window
+  local timersOn = timersVisible and not popout
+  if S.pop ~= nil and S.pop.on ~= (timersVisible and popout) then
+    S.pop.on = timersVisible and popout
+    pcall(function() S.pop:Show(S.pop.on) end)
+    lastTimerText.pop = nil
+  end
   local compact = timersOn and settings.headerTimers ~= false -- timers live in the title bar
   -- With all three timers in the title bar there's no room for the word
   local three = compact and settings.showDay ~= false and settings.showSession == true
@@ -1210,7 +1218,7 @@ local function redraw()
       win.title.style:SetAlign(compact and ALIGN.RIGHT or ALIGN.LEFT)
     end)
   end
-  if win.clock ~= nil then pcall(function() win.clock:SetAlpha(timersOn and 1 or 0.35) end) end
+  if win.clock ~= nil then pcall(function() win.clock:SetAlpha(timersVisible and 1 or 0.35) end) end
   setColor(win.title, GOLD)
   if win.minIcon ~= nil then
     pcall(function()
@@ -1371,6 +1379,7 @@ local function redraw()
       setCheck(win.showSessionBox, settings.showSession == true, "Session")
       setCheck(win.showTaskBox, settings.showTaskTimer ~= false, "Since last task")
       setCheck(win.headTimersBox, settings.headerTimers ~= false, "Show in the title bar (saves space)")
+      setCheck(win.popBox, settings.timersPopout == true, "Pop out into their own window")
       win.graceBox:SetText("Disconnect grace period: " .. graceMinutes() .. "m")
       win.idleBox:SetText("Idle pause: " .. (idleMinutes() > 0 and (idleMinutes() .. "m") or "off"))
       setCheck(win.dailyBox, newIsDaily, "Untick at daily reset (midnight ET)")
@@ -1564,14 +1573,29 @@ local function updateTimers()
       label:SetText(text)
     end
   end
-  if settings.headerTimers ~= false and win.headTimers ~= nil then
+  local popOn = S.pop ~= nil and S.pop.on == true
+  if (settings.headerTimers ~= false and win.headTimers ~= nil) or popOn then
     local parts = {}
     if settings.showDay ~= false then parts[#parts + 1] = shortTime(daySecs) end
     if settings.showSession == true then parts[#parts + 1] = shortTime(sessionSecs) end
     if settings.showTaskTimer ~= false then parts[#parts + 1] = shortTime(sessionSecs - lastTaskMark) end
-    local before = lastTimerText.head
-    set(win.headTimers, "head", table.concat(parts, " | "))
-    if before == nil or #before ~= #lastTimerText.head then redraw() end
+    local text = table.concat(parts, " | ")
+    if popOn then
+      if text == "" then text = "-" end
+      local before = lastTimerText.pop
+      set(S.pop.label, "pop", text)
+      if before == nil or #before ~= #text then
+        local tw = math.ceil(textWidth(S.pop.label, text, K.TIMER_CHAR_W))
+        pcall(function()
+          S.pop.label:SetExtent(tw + 4, 18)
+          S.pop:SetExtent(tw + 24, 28)
+        end)
+      end
+    elseif win.headTimers ~= nil then
+      local before = lastTimerText.head
+      set(win.headTimers, "head", text)
+      if before == nil or #before ~= #lastTimerText.head then redraw() end
+    end
   end
   if settings.showDay ~= false then set(win.dayLabel, "day", fmtTime(daySecs) .. paused) end
   if settings.showSession == true then set(win.sessionLabel, "session", fmtTime(sessionSecs) .. paused) end
@@ -1585,6 +1609,7 @@ local function updateTimers()
     setColor(win.sessionLabel, c)
     setColor(win.taskLabel, c)
     if win.headTimers ~= nil then setColor(win.headTimers, c) end
+    if S.pop ~= nil then setColor(S.pop.label, c) end
   end
 end
 
@@ -1787,7 +1812,7 @@ end
 
 -- Window ------------------------------------------------------------------------
 
-local function enableDrag(handle, w)
+local function enableDrag(handle, w, onStop)
   handle:EnableDrag(true)
   handle:SetHandler("OnDragStart", function()
     if settings.locked == true then return end
@@ -1805,6 +1830,7 @@ local function enableDrag(handle, w)
     S.dragging = false
     w:StopMovingOrSizing()
     api.Cursor:ClearCursor()
+    if onStop ~= nil then onStop() api.SaveSettings() return end
     local ok, x, y = pcall(function() return w:GetOffset() end)
     if ok and x ~= nil then settings.posX, settings.posY = x, y end
     local ok2, sx, sy = pcall(function() return w:GetEffectiveOffset() end)
@@ -1842,7 +1868,7 @@ local function createSettings(w)
   -- The game's own window (title bar, close button, Esc closes it) like the Timers
   -- addon; our dark panel if that isn't available.
   local TOP = 44
-  local height = TOP + 612
+  local height = TOP + 632
   local okNative, p = pcall(function()
     local x = api.Interface:CreateWindow("taskmasterSettings", "Taskmaster", PANEL_W, height)
     pcall(function() x:SetTitle("Taskmaster") end)
@@ -1876,7 +1902,7 @@ local function createSettings(w)
     end)
   else
     TOP = 34
-    height = TOP + 612
+    height = TOP + 632
     p = api.Interface:CreateEmptyWindow("taskmasterSettings")
     p:SetExtent(PANEL_W, height)
     createBackground(p)
@@ -2016,8 +2042,11 @@ local function createSettings(w)
   w.headTimersBox = check("taskmasterHeadTimers", 16, y + 108, PANEL_W - 32,
     function() toggleOnByDefault("headerTimers") end,
     "Shows the timers next to the task count instead of on their own lines")
+  w.popBox = check("taskmasterPopTimers", 16, y + 128, PANEL_W - 32,
+    function() toggleOffByDefault("timersPopout") end,
+    "A small window of their own that you can Shift+drag anywhere, e.g. the middle of the screen")
 
-  y = y + 138
+  y = y + 158
   heading("taskmasterSetWindow", y, "Window")
   w.lockBox = check("taskmasterLock", 16, y + 26, PANEL_W - 32, function() toggleOffByDefault("locked") end,
     "Stops the window from being dragged")
@@ -2252,6 +2281,7 @@ local function createWindow()
   hook(w, nil, true) -- the drag hint is only on the title bar
 
   createSettings(w)
+  pcall(S.createPop)
 
   pcall(function() w:RemoveAllAnchors() end)
   if settings.posX ~= nil and settings.posY ~= nil then
@@ -2285,6 +2315,37 @@ local function fixPanelPosition()
   S.panelDY = S.panelDY + dy / unit
   panel:RemoveAllAnchors()
   panel:AddAnchor("TOPRIGHT", win, "TOPLEFT", S.panelDX, S.panelDY)
+end
+
+-- Pop-out timers: a small window of their own, placed by its saved spot
+S.createPop = function()
+  local p = api.Interface:CreateEmptyWindow("taskmasterTimerPop")
+  p:SetExtent(120, 28)
+  createBackground(p)
+  p.label = addLabel(p, "taskmasterTimerPopText", 10, 6, 100, 18)
+  pcall(function() p.label.style:SetAlign(ALIGN.LEFT) end)
+  setColor(p.label, BRIGHT)
+  hook(p, function()
+    local names = {}
+    if settings.showDay ~= false then names[#names + 1] = "Today" end
+    if settings.showSession == true then names[#names + 1] = "Session" end
+    if settings.showTaskTimer ~= false then names[#names + 1] = "Since last task" end
+    return table.concat(names, " | ") .. dragHint()
+  end, false)
+  enableDrag(p, p, function()
+    local ok, x, y = pcall(function() return p:GetOffset() end)
+    if ok and x ~= nil then settings.popX, settings.popY = x, y end
+  end)
+  p:RemoveAllAnchors()
+  if settings.popX ~= nil then
+    p:AddAnchor("TOPLEFT", "UIParent", settings.popX, settings.popY)
+  else
+    p:AddAnchor("TOP", "UIParent", 0, 120)
+  end
+  pcall(function() p:SetScale((settings.uiScale or 100) / 100) end)
+  p.on = false
+  p:Show(false)
+  S.pop = p
 end
 
 local function onUpdate(_, dt)
@@ -2449,14 +2510,14 @@ local function OnUnload()
     pcall(saveSession)
     api.SaveSettings()
   end
-  for _, x in ipairs({ tooltip, panel, win }) do
+  for _, x in ipairs({ tooltip, panel, S.pop, win }) do
     if x ~= nil then
       pcall(function() x:Show(false) end)
       pcall(function() api.Interface:Free(x) end)
     end
   end
   win, panel, tooltip, settingsOpen, panelShown, editIndex = nil, nil, nil, false, false, nil
-  S.panelLive, S.panelNative = false, false
+  S.panelLive, S.panelNative, S.pop = false, false, nil
   lastBgAlpha, lastTimerText, timersDirty = nil, {}, true
 end
 
