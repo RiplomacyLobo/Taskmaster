@@ -224,10 +224,8 @@ end
 local function setCount(t, n)
   local times = t.times or 1
   if n < 0 then n = 0 elseif n > times then n = times end
-  local was = t.done == true
   t.count = n
   t.done = n >= times
-  if t.done and not was then S.dingSoon = true end -- one ding per frame, however many
   if n == 0 then t.took = nil end
 end
 
@@ -1723,7 +1721,6 @@ local function clickTask(i)
   end
   -- Each click counts one more time; clicking a finished task starts it over
   if t.done then setCount(t, 0) else setCount(t, (t.count or 0) + 1) end
-  if win.rows[1] ~= nil and win.rows[1].hit ~= nil then S.dingSoon = false end -- the row button dinged
   markTook(t)
   saveTasks()
   redraw()
@@ -2349,7 +2346,6 @@ local function createWindow()
 
   createSettings(w)
   pcall(S.createPop)
-  S.ding(true) -- made up front: a window made and opened in the same moment may stay silent
 
   pcall(function() w:RemoveAllAnchors() end)
   if settings.posX ~= nil and settings.posY ~= nil then
@@ -2383,29 +2379,6 @@ local function fixPanelPosition()
   S.panelDY = S.panelDY + dy / unit
   panel:RemoveAllAnchors()
   panel:AddAnchor("TOPRIGHT", win, "TOPLEFT", S.panelDX, S.panelDY)
-end
-
--- Ding when a task is finished. The addon API can't play a sound directly, but a
--- window plays its sound when it opens (the trick from the WorldSatNav addon), so a
--- hidden 1x1 window is re-opened with the sound set on it.
-S.ding = function(prepareOnly)
-  if settings.taskSound == false and not prepareOnly then return end
-  pcall(function()
-    if S.dingWin == nil then
-      local d = api.Interface:CreateEmptyWindow("taskmasterDing")
-      d:AddAnchor("TOPLEFT", "UIParent", 0, 0)
-      d:SetExtent(1, 1)
-      pcall(function() d:SetCloseOnEscape(false) end)
-      d:Show(false)
-      S.dingWin = d
-    end
-    local d = S.dingWin
-    if prepareOnly then return end
-    d:SetSounds("")
-    d:Show(false)
-    d:SetSounds("achievement") -- a window sound (button sounds like the tick ding don't play from windows)
-    d:Show(true)
-  end)
 end
 
 -- Pop-out timers: a small window of their own, placed by its saved spot
@@ -2463,9 +2436,6 @@ end
 
 local function onUpdate(_, dt)
   dt = dt or 0
-  -- no dings for tasks that tick themselves while logging in
-  if (S.quietMs or 0) > 0 then S.quietMs = S.quietMs - dt; S.dingSoon = false end
-  if S.dingSoon then S.dingSoon = false; S.ding() end
   if S.needPlace then
     -- first frame after loading, or after Size changed: put the window back on
     -- its saved screen spot (or remember where it is if it has none yet)
@@ -2583,7 +2553,6 @@ local function OnLoad()
   local okC, errC = pcall(checkReset)
   if not okC then reportError("reset", errC) end
   if not resumed then pcall(applyPendingReset) end
-  S.quietMs, S.dingSoon = 8000, false
   win:SetHandler("OnUpdate", onUpdate)
   win:SetHandler("OnEvent", function(_, event, a1, a2, a3)
     if event == "MOUSE_DOWN" then
@@ -2627,14 +2596,14 @@ local function OnUnload()
     pcall(saveSession)
     api.SaveSettings()
   end
-  for _, x in ipairs({ tooltip, panel, S.pop, S.dingWin, win }) do
+  for _, x in ipairs({ tooltip, panel, S.pop, win }) do
     if x ~= nil then
       pcall(function() x:Show(false) end)
       pcall(function() api.Interface:Free(x) end)
     end
   end
   win, panel, tooltip, settingsOpen, panelShown, editIndex = nil, nil, nil, false, false, nil
-  S.panelLive, S.panelNative, S.pop, S.dingWin = false, false, nil, nil
+  S.panelLive, S.panelNative, S.pop = false, false, nil
   lastBgAlpha, lastTimerText, timersDirty = nil, {}, true
 end
 
