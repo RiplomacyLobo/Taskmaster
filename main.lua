@@ -689,9 +689,9 @@ local function setCheck(label, state, text)
 end
 
 local function onClickSafe(widget, id, fn)
-  widget:SetHandler("OnClick", function()
+  widget:SetHandler("OnClick", function(_, button)
     markActive()
-    local ok, err = pcall(fn)
+    local ok, err = pcall(fn, button)
     if not ok then reportError(id, err) end
   end)
 end
@@ -1797,7 +1797,17 @@ local function toggleSettings()
   redraw()
 end
 
-local function toggleTimers()
+local function toggleTimers(button)
+  -- Right-click or Shift+click: pop the timers out into their own window, or back
+  local shift = false
+  pcall(function() shift = api.Input:IsShiftKeyDown() == true end)
+  if button == "RightButton" or shift then
+    settings.timersPopout = not (settings.timersPopout == true)
+    settings.timersHidden = false
+    api.SaveSettings()
+    redraw()
+    return
+  end
   settings.timersHidden = not (settings.timersHidden == true)
   api.SaveSettings()
   redraw()
@@ -2128,9 +2138,11 @@ local function createWindow()
     w.clock = icon
   end)
   if w.clock ~= nil then
+    pcall(function() w.clock:RegisterForClicks("RightButton") end) -- right-click pops the timers out
     onClickSafe(w.clock, "clock", toggleTimers)
     main(w.clock, function()
-      return (settings.timersHidden == true and "Show timers" or "Hide timers") .. dragHint()
+      return (settings.timersHidden == true and "Show timers" or "Hide timers")
+        .. "\nRight-click: " .. (settings.timersPopout == true and "put timers back" or "pop timers out") .. dragHint()
     end)
   end
   w.title = addLabel(w, "taskmasterTitle", w.clock and 36 or 12, 10, 150, 18)
