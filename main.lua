@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.3.1",
+  version = "1.3.2",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -687,6 +687,14 @@ local function setCheck(label, state, text)
   else
     local mark = (state == "part") and "[-]" or (state and "[x]" or "[  ]")
     label:SetText(mark .. " " .. text)
+  end
+end
+
+-- Click sounds for the window's own buttons. Buttons can't be silenced again once given
+-- a sound, so turning Sounds off takes effect after a reload.
+K.uiSound = function(widget, key)
+  if widget ~= nil and settings ~= nil and settings.taskSound ~= false then
+    pcall(function() widget:SetSounds(key) end)
   end
 end
 
@@ -1415,7 +1423,7 @@ local function redraw()
       win.modeBox:SetText(resetMode() == "reset" and "When: right at the daily reset"
         or "When: next login after the daily reset")
       setCheck(win.lockBox, settings.locked == true, "Lock position")
-      setCheck(win.soundBox, settings.taskSound ~= false, "Ding when done")
+      setCheck(win.soundBox, settings.taskSound ~= false, "Sounds")
       setCheck(win.optionalBox, newOptional, "Optional (not counted in the total)")
       for d = 0, 6 do
         -- none lit = every day; light the days to pick
@@ -2162,7 +2170,7 @@ local function createWindow()
 
   -- Clock icon + title (drag the title to move the window)
   pcall(function()
-    local icon = w:CreateChildWidget("label", "taskmasterClock", 0, true)
+    local icon = w:CreateChildWidget("button", "taskmasterClock", 0, true)
     icon:AddAnchor("TOPLEFT", w, 8, 7)
     icon:SetExtent(24, 24)
     local tex = icon:CreateImageDrawable(TEXTURE_PATH.HUD, "background")
@@ -2174,6 +2182,7 @@ local function createWindow()
   if w.clock ~= nil then
     pcall(function() w.clock:RegisterForClicks("RightButton") end) -- right-click pops the timers out
     onClickSafe(w.clock, "clock", toggleTimers)
+    K.uiSound(w.clock, "submenu")
     main(w.clock, function()
       return (settings.timersHidden == true and "Show timers" or "Hide timers")
         .. "\nRight-click: " .. (settings.timersPopout == true and "put timers back" or "pop timers out") .. dragHint()
@@ -2207,6 +2216,7 @@ local function createWindow()
     w.cog:RemoveAllAnchors()
     w.cog:AddAnchor("TOPRIGHT", w, -34, 9)
   end)
+  K.uiSound(w.cog, "config")
   main(w.cog, function() return "Settings" .. dragHint() end)
 
   local okMin = pcall(function()
@@ -2226,6 +2236,7 @@ local function createWindow()
     w.maxIcon:Show(false)
     b:Show(true)
     onClickSafe(b, "minimize", toggleMinimized)
+    K.uiSound(b, "bag")
     w.minButton = b
   end)
   if not okMin then
