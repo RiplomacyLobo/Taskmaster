@@ -838,6 +838,12 @@ local function createTooltip(parent)
   -- inventory) also cover its tooltips. Falls back to a window of its own.
   local okC, t = pcall(function() return parent:CreateChildWidget("emptywidget", "taskmasterTooltip", 0, true) end)
   if not okC or t == nil then t = api.Interface:CreateEmptyWindow("taskmasterTooltip") end
+  -- solid backing, so the task list under it doesn't show through
+  pcall(function()
+    local fill = t:CreateColorDrawable(0.04, 0.035, 0.03, 0.97, "background")
+    fill:AddAnchor("TOPLEFT", t, 2, 2)
+    fill:AddAnchor("BOTTOMRIGHT", t, -2, -2)
+  end)
   pcall(function()
     local bg = t:CreateNinePartDrawable(TEXTURE_PATH.HUD, "background")
     bg:AddAnchor("TOPLEFT", t, 0, 0)
@@ -892,6 +898,7 @@ local function showTip(widget, text)
       tooltip:AddAnchor("BOTTOMLEFT", widget, "TOPLEFT", 0, -4)
     end
     tooltip:Show(true)
+    pcall(function() tooltip:Raise() end) -- above the task rows
     S.tipOwner = widget
   end)
 end
