@@ -1291,6 +1291,15 @@ local function redraw()
     local i = shown[slot]
     row.ti = i
     local t = i and tasks[i] or nil
+    if row.hit ~= nil and row.hit.SetSounds ~= nil then
+      -- ding only when the next click finishes the task
+      local key = (t ~= nil and not editing and not t.done and settings.taskSound ~= false
+        and (t.count or 0) + 1 >= (t.times or 1)) and "auction_put_up" or ""
+      if row.hit.soundKey ~= key then
+        row.hit.soundKey = key
+        pcall(function() row.hit:SetSounds(key) end)
+      end
+    end
     local visible = showList and t ~= nil
     local ry = y + (slot - 1) * ROW_H
     place(row.check, 12, ry, visible)
@@ -1699,6 +1708,7 @@ local function clickTask(i)
   end
   -- Each click counts one more time; clicking a finished task starts it over
   if t.done then setCount(t, 0) else setCount(t, (t.count or 0) + 1) end
+  if win.rows[1] ~= nil and win.rows[1].hit ~= nil then S.dingSoon = false end -- the row button dinged
   markTook(t)
   saveTasks()
   redraw()
@@ -2065,7 +2075,6 @@ local function createSettings(w)
     "Stops the window from being dragged")
   w.soundBox = check("taskmasterSound", 172, y + 26, PANEL_W - 188, function()
     toggleOnByDefault("taskSound")
-    if settings.taskSound ~= false then S.ding() end -- a sample
   end, "Plays a ding when a task is finished")
   w.sizeBox = lbl("taskmasterSize", 16, y + 48, PANEL_W - 32, nil, P.link, function()
     local steps = { 85, 100, 115, 130, 150 }
@@ -2275,6 +2284,22 @@ local function createWindow()
         return table.concat(out, "\n")
       end
     makeCheckable(row.check)
+    -- A see-through button over the row: the game only plays click sounds for
+    -- buttons, so this is what dings when a click finishes the task (see redraw)
+    pcall(function()
+      local hit = row.check:CreateChildWidget("button", "taskmasterHit" .. i, 0, true)
+      hit:AddAnchor("TOPLEFT", row.check, 0, 0)
+      hit:AddAnchor("BOTTOMRIGHT", row.check, 0, 0)
+      hit:Show(true)
+      pcall(function() hit:Raise() end)
+      hit:SetHandler("OnClick", function()
+        markActive()
+        local ok, err = pcall(function() if row.ti then clickTask(row.ti) end end)
+        if not ok then reportError("task", err) end
+      end)
+      hook(hit, function() return row.tipFn() end, true)
+      row.hit = hit
+    end)
     addBacking(w, row.check)
     pcall(function() row.check.style:SetEllipsis(true) end) -- long names end in "..."
     row.took = main(addLabel(w, "taskmasterTook" .. i, WIN_W - 64, LIST_TOP, 52, 18),
@@ -2368,16 +2393,24 @@ S.createPop = function()
   p.label = addLabel(p, "taskmasterTimerPopText", 10, 6, 100, 18)
   pcall(function() p.label.style:SetAlign(ALIGN.LEFT) end)
   setColor(p.label, BRIGHT)
-  hook(p, function()
+  local function popTip()
     local names = {}
     if settings.showDay ~= false then names[#names + 1] = "Today" end
     if settings.showSession == true then names[#names + 1] = "Session" end
     if settings.showTaskTimer ~= false then names[#names + 1] = "Since last task" end
     return table.concat(names, " | ") .. dragHint() .. "\nMouse wheel: bigger / smaller"
-  end, false)
-  enableDrag(p, p, function()
+  end
+  hook(p, popTip, false)
+  hook(p.label, popTip, false)
+  local function savePop()
     local ok, x, y = pcall(function() return p:GetOffset() end)
     if ok and x ~= nil then settings.popX, settings.popY = x, y end
+  end
+  enableDrag(p, p, savePop)
+  enableDrag(p.label, p, savePop) -- the text covers most of the window
+  pcall(function()
+    p.label:SetHandler("OnWheelUp", function() p.wheel(10) end)
+    p.label:SetHandler("OnWheelDown", function() p.wheel(-10) end)
   end)
   p:RemoveAllAnchors()
   if settings.popX ~= nil then
@@ -2388,12 +2421,14 @@ S.createPop = function()
   pcall(function() p:SetScale((settings.popScale or settings.uiScale or 100) / 100) end)
   -- Mouse wheel over the timers window makes it bigger or smaller
   local function wheel(step)
+    if step == nil then return end
     local v = (settings.popScale or settings.uiScale or 100) + step
     if v < 70 then v = 70 elseif v > 300 then v = 300 end
     settings.popScale = v
     pcall(function() p:SetScale(v / 100) end)
     api.SaveSettings()
   end
+  p.wheel = wheel
   pcall(function()
     p:SetHandler("OnWheelUp", function() wheel(10) end)
     p:SetHandler("OnWheelDown", function() wheel(-10) end)
