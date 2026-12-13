@@ -1291,13 +1291,16 @@ local function redraw()
     local i = shown[slot]
     row.ti = i
     local t = i and tasks[i] or nil
-    if row.hit ~= nil and row.hit.SetSounds ~= nil then
+    if row.hitDing ~= nil then
       -- ding only when the next click finishes the task
-      local key = (t ~= nil and not editing and not t.done and settings.taskSound ~= false
-        and (t.count or 0) + 1 >= (t.times or 1)) and "auction_put_up" or ""
-      if row.hit.soundKey ~= key then
-        row.hit.soundKey = key
-        pcall(function() row.hit:SetSounds(key) end)
+      local ding = t ~= nil and not editing and not t.done and settings.taskSound ~= false
+        and (t.count or 0) + 1 >= (t.times or 1)
+      if row.dingOn ~= ding then
+        row.dingOn = ding
+        pcall(function()
+          row.hitDing:Show(ding)
+          row.hitQuiet:Show(not ding)
+        end)
       end
     end
     local visible = showList and t ~= nil
@@ -2286,11 +2289,14 @@ local function createWindow()
     makeCheckable(row.check)
     -- A see-through button over the row: the game only plays click sounds for
     -- buttons, so this is what dings when a click finishes the task (see redraw)
-    pcall(function()
-      local hit = row.check:CreateChildWidget("button", "taskmasterHit" .. i, 0, true)
+    -- Two of them: one with the ding, one that never gets a sound (clearing a
+    -- button's sound doesn't silence it), and redraw shows the right one.
+    local function makeHit(name, withSound)
+      local hit = row.check:CreateChildWidget("button", name, 0, true)
       hit:AddAnchor("TOPLEFT", row.check, 0, 0)
       hit:AddAnchor("BOTTOMRIGHT", row.check, 0, 0)
-      hit:Show(true)
+      if withSound then pcall(function() hit:SetSounds("auction_put_up") end) end
+      hit:Show(not withSound)
       pcall(function() hit:Raise() end)
       hit:SetHandler("OnClick", function()
         markActive()
@@ -2298,7 +2304,12 @@ local function createWindow()
         if not ok then reportError("task", err) end
       end)
       hook(hit, function() return row.tipFn() end, true)
-      row.hit = hit
+      return hit
+    end
+    pcall(function()
+      row.hitQuiet = makeHit("taskmasterHit" .. i, false)
+      row.hitDing = makeHit("taskmasterHitDing" .. i, true)
+      row.hit = row.hitQuiet
     end)
     addBacking(w, row.check)
     pcall(function() row.check.style:SetEllipsis(true) end) -- long names end in "..."
