@@ -16,7 +16,7 @@ Back to chorin'!
 - Game-style icons, checkboxes, tooltips and settings window.
 
 - **Timers in the title bar:** in Settings > Timers, the timers sit next to the clock icon by default, with the task count on the right to save space; untick **Show in the title bar** to give them their own lines. Hover them to see which is which. When minimized, the title bar shrinks to fit what it shows. The clock icon hides or shows the timers, also while the window is minimized, and greys out when they're hidden. The Session timer is off by default; turn it on in Settings > Timers.
-- **Pop-out timers:** tick **Pop out into their own window** in Settings > Timers (or just right-click the clock icon) to move the timers into a small window of their own; right-click it again to put them back. Hold Shift and drag it anywhere, such as the middle of your screen, while the task list stays at the side. The clock icon still shows and hides them.
+- **Pop-out timers:** tick **Pop out into their own window** in Settings > Timers (or right-click the clock icon) to move the timers into a small window of their own; right-click it again to put them back. Hold Shift and drag it anywhere, such as the middle of your screen, while the task list stays at the side. Scroll the mouse wheel over it to make it bigger or smaller. The clock icon still shows and hides them.
 - **Ding:** a short sound plays when you finish a task, including quest tasks that tick themselves. Turn it off with **Ding when done** in Settings > Window.
 
 ## Using it

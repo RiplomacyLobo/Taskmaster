@@ -1032,7 +1032,7 @@ local function applyLook()
     S.needPlace = true
     pcall(function() win:SetScale(scale / 100) end)
     if panel ~= nil then pcall(function() panel:SetScale(scale / 100) end) end
-    if S.pop ~= nil then pcall(function() S.pop:SetScale(scale / 100) end) end
+    if S.pop ~= nil and settings.popScale == nil then pcall(function() S.pop:SetScale(scale / 100) end) end
     S.panelFixTries = 8
   end
 end
@@ -1803,10 +1803,8 @@ local function toggleSettings()
 end
 
 local function toggleTimers(button)
-  -- Right-click or Shift+click: pop the timers out into their own window, or back
-  local shift = false
-  pcall(function() shift = api.Input:IsShiftKeyDown() == true end)
-  if button == "RightButton" or shift then
+  -- Right-click: pop the timers out into their own window, or back
+  if button == "RightButton" then
     settings.timersPopout = not (settings.timersPopout == true)
     settings.timersHidden = false
     api.SaveSettings()
@@ -2303,6 +2301,7 @@ local function createWindow()
 
   createSettings(w)
   pcall(S.createPop)
+  S.ding(true) -- made up front: a window made and opened in the same moment may stay silent
 
   pcall(function() w:RemoveAllAnchors() end)
   if settings.posX ~= nil and settings.posY ~= nil then
@@ -2341,8 +2340,8 @@ end
 -- Ding when a task is finished. The addon API can't play a sound directly, but a
 -- window plays its sound when it opens (the trick from the WorldSatNav addon), so a
 -- hidden 1x1 window is re-opened with the sound set on it.
-S.ding = function()
-  if settings.taskSound == false then return end
+S.ding = function(prepareOnly)
+  if settings.taskSound == false and not prepareOnly then return end
   pcall(function()
     if S.dingWin == nil then
       local d = api.Interface:CreateEmptyWindow("taskmasterDing")
@@ -2353,6 +2352,7 @@ S.ding = function()
       S.dingWin = d
     end
     local d = S.dingWin
+    if prepareOnly then return end
     d:SetSounds("")
     d:Show(false)
     d:SetSounds("auction_put_up")
@@ -2373,7 +2373,7 @@ S.createPop = function()
     if settings.showDay ~= false then names[#names + 1] = "Today" end
     if settings.showSession == true then names[#names + 1] = "Session" end
     if settings.showTaskTimer ~= false then names[#names + 1] = "Since last task" end
-    return table.concat(names, " | ") .. dragHint()
+    return table.concat(names, " | ") .. dragHint() .. "\nMouse wheel: bigger / smaller"
   end, false)
   enableDrag(p, p, function()
     local ok, x, y = pcall(function() return p:GetOffset() end)
@@ -2385,7 +2385,19 @@ S.createPop = function()
   else
     p:AddAnchor("TOP", "UIParent", 0, 120)
   end
-  pcall(function() p:SetScale((settings.uiScale or 100) / 100) end)
+  pcall(function() p:SetScale((settings.popScale or settings.uiScale or 100) / 100) end)
+  -- Mouse wheel over the timers window makes it bigger or smaller
+  local function wheel(step)
+    local v = (settings.popScale or settings.uiScale or 100) + step
+    if v < 70 then v = 70 elseif v > 300 then v = 300 end
+    settings.popScale = v
+    pcall(function() p:SetScale(v / 100) end)
+    api.SaveSettings()
+  end
+  pcall(function()
+    p:SetHandler("OnWheelUp", function() wheel(10) end)
+    p:SetHandler("OnWheelDown", function() wheel(-10) end)
+  end)
   p.on = false
   p:Show(false)
   S.pop = p
