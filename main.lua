@@ -364,9 +364,10 @@ end
 -- Daily quests that can be linked without having seen them first. Each entry lists
 -- the quest ids of one daily (some have a version per faction or tier); the names
 -- come from the game. Many ids from the DailyAge addon by Notuli (michaelqtz), the
--- rest from the ArcheRage wiki (wiki.archerage.to/na-en/db/quests).
+-- rest from the ArcheRage wiki (wiki.archerage.to/na-en/db/quests) and aa-classic.com/database/quests.
 local QUEST_GROUPS = {
   {6776}, {6777}, {6778}, {6779}, {7057}, {7058}, {7059}, -- Blue Salt Requests
+  {6572}, {9000036}, {9000007}, {9000003}, -- Mistmerrow Basin, Harvest Festival Warriors, Crystalline Bloodbath, A Worthy Foe in Mistmerrow (aa-classic.com)
   {8242}, {8303}, {8304}, {8305}, {8306}, -- Family Quests (Ironwood Tree, Royal Hive, Golden Sheep, Stonerind Pumpkin, Local Stew)
   {7576, 7581, 7586}, {7591}, {7577, 7582, 7587, 7592}, {7578, 7583, 7588, 7593}, -- Guild contracts
   {7579, 7584, 7589, 7594}, {7580, 7585, 7590, 7595}, -- (Stone Bricks, Supply Stones, Lumber, Fabric, Leather, Iron Ingots)
