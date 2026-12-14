@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.3.8",
+  version = "1.3.9",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -2562,12 +2562,15 @@ K.resetPosition = function()
   S.placeTries = 0
   pcall(function()
     win:RemoveAllAnchors()
-    win:AddAnchor("TOPRIGHT", "UIParent", -260, 220)
+    win:AddAnchor("CENTER", "UIParent", 0, -60) -- middle of the screen, where it can't be missed
     win:SetAlpha(1)
     win:Show(true)
   end)
   pcall(function()
-    if S.pop ~= nil and S.pop.on then S.pop.place() end
+    if S.pop ~= nil and S.pop.on then
+      S.pop:RemoveAllAnchors()
+      S.pop:AddAnchor("CENTER", "UIParent", 0, 140) -- just below the task window
+    end
   end)
   S.needPlace = true -- remembers the new spot on the next frame
   api.SaveSettings()
