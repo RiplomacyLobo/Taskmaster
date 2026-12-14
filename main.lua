@@ -966,8 +966,13 @@ local function showTip(widget, text)
     -- line up with the widget's right edge instead if it would run off the right of the screen
     local side = "LEFT"
     pcall(function()
-      local sw = tonumber(UIParent:GetScreenWidth())
-      if okY and type(x) == "number" and sw and sw > 0 and x + (w + 20) * scale > sw then side = "RIGHT" end
+      -- screen width and effective offsets are both in screen pixels; the
+      -- widget's own pixels-per-unit covers both the UI scale and Size
+      local sw = tonumber(api.Interface:GetScreenWidth())
+      local ew = tonumber((widget:GetEffectiveExtent()))
+      local uw = tonumber(widget:GetWidth())
+      local ppu = (ew and uw and uw > 0) and ew / uw or scale
+      if okY and type(x) == "number" and sw and sw > 0 and x + (w + 20) * ppu > sw - 4 then side = "RIGHT" end
     end)
     if okY and type(y) == "number" and y < (h + 6) * scale then
       tooltip:AddAnchor("TOP" .. side, widget, "BOTTOM" .. side, 0, 4)
@@ -2538,13 +2543,13 @@ S.createPop = function()
   S.pop = p
 end
 
--- Screen size, erring large: the game may report it in pixels or in UI units
+-- Screen size in pixels
 K.screenSize = function()
   local sw, sh = 0, 0
   pcall(function()
-    local scale = tonumber(api.Interface:GetUIScale()) or 1
-    local w0, h0 = tonumber(UIParent:GetScreenWidth()), tonumber(UIParent:GetScreenHeight())
-    if w0 and h0 then sw, sh = math.max(w0, w0 * scale), math.max(h0, h0 * scale) end
+    -- device pixels, the same units as GetEffectiveOffset
+    local w0, h0 = tonumber(api.Interface:GetScreenWidth()), tonumber(api.Interface:GetScreenHeight())
+    if w0 and h0 then sw, sh = w0, h0 end
   end)
   return sw, sh
 end
