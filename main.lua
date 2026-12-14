@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.3.5",
+  version = "1.3.6",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -691,25 +691,69 @@ local function setCheck(label, state, text)
 end
 
 -- Sounds for the window's buttons. Addons can't play a sound directly, but a window
--- plays its key when it opens, so a hidden 1x1 window is re-opened with the key
--- (the same trick as WorldSatNav).
-K.playSound = function(key)
+-- plays its key's open sound when shown and its close sound when hidden. So each
+-- action has a hidden 1x1 window that follows it: shown = open sound, hidden = close.
+K.soundState = function(slot, key, on)
   if settings == nil or settings.taskSound == false then return end
   pcall(function()
-    if S.soundSlot == nil then
-      local sw = api.Interface:CreateEmptyWindow("taskmasterSoundSlot")
+    S.soundSlots = S.soundSlots or {}
+    local sw = S.soundSlots[slot]
+    if sw == nil then
+      sw = api.Interface:CreateEmptyWindow("taskmasterSound" .. slot)
       sw:AddAnchor("TOPLEFT", "UIParent", 0, 0)
       sw:SetExtent(1, 1)
       pcall(function() sw:SetCloseOnEscape(false) end)
-      sw:Show(false)
-      S.soundSlot = sw
+      sw:Show(not on) -- silently start in the opposite state
+      sw.isOn = not on
+      sw:SetSounds(key)
+      S.soundSlots[slot] = sw
     end
-    local sw = S.soundSlot
-    sw:SetSounds("")
-    sw:Show(false)
-    sw:SetSounds(key)
-    sw:Show(true)
+    if sw.isOn ~= on then
+      sw:Show(on)
+      sw.isOn = on
+    end
   end)
+end
+
+-- The game's ESC menu "Addon Options" list, shared between addons (the
+-- michaelClient convention from Dress-Up and others)
+K.addEscMenuButton = function()
+  local configMenu = ADDON:GetContent(UIC.SYSTEM_CONFIG_FRAME)
+  if configMenu == nil then return end
+  if configMenu.michaelClient == nil then
+    local mc = configMenu:CreateChildWidget("label", "michaelClient", 0, true)
+    mc:AddAnchor("TOPLEFT", configMenu, -110, 5)
+    mc:SetExtent(110, 28)
+    mc:SetText("Addon Options")
+    configMenu.michaelClient = mc
+    mc.addons = {}
+    mc.addonCount = 0
+    mc.bg = mc:CreateNinePartDrawable("ui/common/tab_list.dds", "background")
+    mc.bg:SetTextureInfo("bg_quest")
+    mc.bg:SetColor(0, 0, 0, 0.5)
+    mc.bg:AddAnchor("TOPLEFT", mc, 0, 0)
+    mc.bg:AddAnchor("BOTTOMRIGHT", mc, 0, 0)
+    function mc:AddAddon(title, callback)
+      self.addonCount = self.addonCount + 1
+      if not self.addons[title] then
+        local b = self:CreateChildWidget("button", title, 0, true)
+        b:SetText(title)
+        b:AddAnchor("TOPLEFT", mc, 5, mc.addonCount * 30)
+        b:SetExtent(100, 28)
+        b:SetHandler("OnClick", function() callback() end)
+        b.bg = b:CreateNinePartDrawable("ui/common/tab_list.dds", "background")
+        b.bg:SetTextureInfo("bg_quest")
+        b.bg:SetColor(0, 0, 0, 0.5)
+        b.bg:AddAnchor("TOPLEFT", b, 0, 0)
+        b.bg:AddAnchor("BOTTOMRIGHT", b, 0, 0)
+        self.addons[title] = b
+      end
+      mc.bg:RemoveAllAnchors()
+      mc.bg:AddAnchor("TOPLEFT", mc, 0, 0)
+      mc.bg:AddAnchor("BOTTOMRIGHT", mc, 0, mc.addonCount * 30 + 10)
+    end
+  end
+  configMenu.michaelClient:AddAddon("Taskmaster", function() pcall(K.resetPosition) end)
 end
 
 local function onClickSafe(widget, id, fn)
@@ -1834,17 +1878,18 @@ local function closeSettings()
   clearFocus() -- hiding an edit box that has focus can hang the client
   hideTip()
   settingsOpen = false
+  K.soundState("Settings", "config", false)
   cancelEdit()
   redraw()
 end
 
 local function toggleSettings()
-  K.playSound("config")
   if settingsOpen then
     closeSettings()
     return
   end
   settingsOpen = true
+  K.soundState("Settings", "config", true)
   S.panelFixTries = 8
   if editIndex == nil then
     newIsDaily, newTimes, newDays, newOptional, newQuest = true, 1, ALL_DAYS, false, nil
@@ -1854,24 +1899,25 @@ local function toggleSettings()
 end
 
 local function toggleTimers(button)
-  K.playSound("submenu")
   -- Right-click: pop the timers out into their own window, or back
   if button == "RightButton" then
     settings.timersPopout = not (settings.timersPopout == true)
     settings.timersHidden = false
+    K.soundState("Pop", "submenu", settings.timersPopout)
     api.SaveSettings()
     redraw()
     return
   end
   settings.timersHidden = not (settings.timersHidden == true)
+  K.soundState("Timers", "submenu", not settings.timersHidden)
   api.SaveSettings()
   redraw()
 end
 
 local function toggleMinimized()
-  K.playSound("quest_context_list")
   closeSettings()
   settings.minimized = not (settings.minimized == true)
+  K.soundState("Min", "quest_context_list", not settings.minimized)
   api.SaveSettings()
   redraw()
 end
@@ -2672,7 +2718,11 @@ end
 local function OnUnload()
   clearFocus()
   if S.chatBus ~= nil then pcall(S.chatBus.Unregister, "Taskmaster") S.chatBus = nil end
-  if S.soundSlot ~= nil then pcall(function() api.Interface:Free(S.soundSlot) end) S.soundSlot = nil end
+  for _, name in ipairs({ "Settings", "Min", "Timers", "Pop" }) do
+    local sw = S.soundSlots and S.soundSlots[name]
+    if sw ~= nil then pcall(function() sw:SetSounds("") sw:Show(false) api.Interface:Free(sw) end) end
+  end
+  S.soundSlots = nil
   if settings ~= nil then
     pcall(saveSession)
     api.SaveSettings()
@@ -2700,6 +2750,7 @@ end
 
 local function OnLoadWithChat()
   OnLoad()
+  pcall(K.addEscMenuButton)
   pcall(function()
     local ok, bus = pcall(require, "ChatBus/bus")
     if ok and type(bus) == "table" and type(bus.Register) == "function" and bus.Register("Taskmaster", K.onChat) then
