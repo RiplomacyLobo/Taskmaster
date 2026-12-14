@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.3.9",
+  version = "1.3.10",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -2571,7 +2571,7 @@ K.resetPosition = function()
     win:RemoveAllAnchors()
     win:AddAnchor("CENTER", "UIParent", 0, -60) -- middle of the screen, where it can't be missed
     win:SetAlpha(1)
-    win:Show(true)
+    if not win:IsVisible() then win:Show(true) end
   end)
   pcall(function()
     if S.pop ~= nil and S.pop.on then
@@ -2579,7 +2579,9 @@ K.resetPosition = function()
       S.pop:AddAnchor("CENTER", "UIParent", 0, 140) -- just below the task window
     end
   end)
-  S.needPlace = true -- remembers the new spot on the next frame
+  -- showing it may replay the game's open animation, which drops its Size:
+  -- put the Size back over the next few frames, then remember the new spot
+  S.winRescale = 3
   S.wasReset = true
   pcall(function()
     if S.pop ~= nil and S.pop.on then
@@ -2593,6 +2595,14 @@ end
 
 local function onUpdate(_, dt)
   dt = dt or 0
+  if (S.winRescale or 0) > 0 then
+    S.winRescale = S.winRescale - 1
+    pcall(function() win:SetScale((settings.uiScale or 100) / 100) end)
+    pcall(function()
+      if S.pop ~= nil then S.pop:SetScale((settings.popScale or settings.uiScale or 100) / 100) end
+    end)
+    if S.winRescale == 0 then S.needPlace = true end
+  end
   if S.needPlace then
     -- first frame after loading, or after Size changed: put the window back on
     -- its saved screen spot (or remember where it is if it has none yet)
