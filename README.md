@@ -17,7 +17,7 @@ Back to chorin'!
 
 - **Timers in the title bar:** in Settings > Timers, the timers sit next to the clock icon by default, with the task count on the right to save space; untick **Show in the title bar** to give them their own lines. Hover them to see which is which. When minimized, the title bar shrinks to fit what it shows. The clock icon hides or shows the timers, also while the window is minimized, and greys out when they're hidden. The Session timer is off by default; turn it on in Settings > Timers.
 - **Pop-out timers:** tick **Pop out into their own window** in Settings > Timers (or right-click the clock icon) to move the timers into a small window of their own; right-click it again to put them back. Hold Shift and drag it anywhere, such as the middle of your screen, while the task list stays at the side. Scroll the mouse wheel over it to make it bigger or smaller. The clock icon still shows and hides them.
-- **Sounds:** a short ding plays when a click finishes a task (quests have their own sound in game), and the settings, clock and minimize buttons click. Turn them off with **Sounds** in Settings > Window (the button clicks stop after a reload).
+- **Sounds:** a short ding plays when a click finishes a task (quests have their own sound in game), and the settings, clock and minimize buttons play the game's own sounds. Turn them off with **Sounds** in Settings > Window.
 
 ## Using it
 
@@ -71,7 +71,7 @@ Back to chorin'!
 
 Errors show in chat as `[Taskmaster] ...`.
 
-**Can't find the window?** Type `!taskmaster` in any chat channel (party or guild works well) and it moves back to its default spot, along with the pop-out timers. Taskmaster also pulls the window back by itself if it loads off screen, e.g. after a resolution change. If the game's icons or checkbox art can't load, the addon falls back to text buttons such as `[x]`.
+**Can't find the window?** Open the game's addon list and click the gear next to Taskmaster: the window (and the pop-out timers) move back to their default spot. If you have the ChatBus addon installed, typing `!taskmaster` in chat does the same. Taskmaster also pulls the window back by itself if it loads off screen, e.g. after a resolution change.
 
 ## Credits
 

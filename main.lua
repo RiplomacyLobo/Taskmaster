@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.3.4",
+  version = "1.3.5",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -690,12 +690,26 @@ local function setCheck(label, state, text)
   end
 end
 
--- Click sounds for the window's own buttons. Buttons can't be silenced again once given
--- a sound, so turning Sounds off takes effect after a reload.
-K.uiSound = function(widget, key)
-  if widget ~= nil and settings ~= nil and settings.taskSound ~= false then
-    pcall(function() widget:SetSounds(key) end)
-  end
+-- Sounds for the window's buttons. Addons can't play a sound directly, but a window
+-- plays its key when it opens, so a hidden 1x1 window is re-opened with the key
+-- (the same trick as WorldSatNav).
+K.playSound = function(key)
+  if settings == nil or settings.taskSound == false then return end
+  pcall(function()
+    if S.soundSlot == nil then
+      local sw = api.Interface:CreateEmptyWindow("taskmasterSoundSlot")
+      sw:AddAnchor("TOPLEFT", "UIParent", 0, 0)
+      sw:SetExtent(1, 1)
+      pcall(function() sw:SetCloseOnEscape(false) end)
+      sw:Show(false)
+      S.soundSlot = sw
+    end
+    local sw = S.soundSlot
+    sw:SetSounds("")
+    sw:Show(false)
+    sw:SetSounds(key)
+    sw:Show(true)
+  end)
 end
 
 local function onClickSafe(widget, id, fn)
@@ -1825,6 +1839,7 @@ local function closeSettings()
 end
 
 local function toggleSettings()
+  K.playSound("config")
   if settingsOpen then
     closeSettings()
     return
@@ -1839,6 +1854,7 @@ local function toggleSettings()
 end
 
 local function toggleTimers(button)
+  K.playSound("submenu")
   -- Right-click: pop the timers out into their own window, or back
   if button == "RightButton" then
     settings.timersPopout = not (settings.timersPopout == true)
@@ -1853,6 +1869,7 @@ local function toggleTimers(button)
 end
 
 local function toggleMinimized()
+  K.playSound("quest_context_list")
   closeSettings()
   settings.minimized = not (settings.minimized == true)
   api.SaveSettings()
@@ -2182,7 +2199,6 @@ local function createWindow()
   if w.clock ~= nil then
     pcall(function() w.clock:RegisterForClicks("RightButton") end) -- right-click pops the timers out
     onClickSafe(w.clock, "clock", toggleTimers)
-    K.uiSound(w.clock, "submenu")
     main(w.clock, function()
       return (settings.timersHidden == true and "Show timers" or "Hide timers")
         .. "\nRight-click: " .. (settings.timersPopout == true and "put timers back" or "pop timers out") .. dragHint()
@@ -2216,7 +2232,6 @@ local function createWindow()
     w.cog:RemoveAllAnchors()
     w.cog:AddAnchor("TOPRIGHT", w, -34, 9)
   end)
-  K.uiSound(w.cog, "config")
   main(w.cog, function() return "Settings" .. dragHint() end)
 
   local okMin = pcall(function()
@@ -2236,7 +2251,6 @@ local function createWindow()
     w.maxIcon:Show(false)
     b:Show(true)
     onClickSafe(b, "minimize", toggleMinimized)
-    K.uiSound(b, "quest_context_list")
     w.minButton = b
   end)
   if not okMin then
@@ -2619,16 +2633,8 @@ local function OnLoad()
   if not okC then reportError("reset", errC) end
   if not resumed then pcall(applyPendingReset) end
   win:SetHandler("OnUpdate", onUpdate)
-  win:SetHandler("OnEvent", function(_, event, a1, a2, a3, a4)
-    if event == "CHAT_MESSAGE" then
-      -- type !taskmaster in any chat channel to bring the window back
-      local msg = type(a4) == "string" and a4:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
-      if msg == "!taskmaster" or msg == "!taskmaster reset" then
-        local me
-        pcall(function() me = api.Unit:UnitName("player") end)
-        if me == nil or a3 == nil or a3 == me then pcall(K.resetPosition) end
-      end
-    elseif event == "MOUSE_DOWN" then
+  win:SetHandler("OnEvent", function(_, event, a1, a2, a3)
+    if event == "MOUSE_DOWN" then
       markActive()
     elseif event == "SPELLCAST_SUCCEEDED" then
       -- these also fire for your target and party members: only your own casts count
@@ -2645,7 +2651,6 @@ local function OnLoad()
     end
   end)
   pcall(function() win:RegisterEvent("QUEST_CONTEXT_UPDATED") end)
-  pcall(function() win:RegisterEvent("CHAT_MESSAGE") end)
   pcall(function() win:RegisterEvent("UPDATE_TODAY_ASSIGNMENT") end)
   for _, e in ipairs(ACTIVITY_EVENTS) do
     pcall(function() win:RegisterEvent(e) end)
@@ -2666,6 +2671,8 @@ end
 
 local function OnUnload()
   clearFocus()
+  if S.chatBus ~= nil then pcall(S.chatBus.Unregister, "Taskmaster") S.chatBus = nil end
+  if S.soundSlot ~= nil then pcall(function() api.Interface:Free(S.soundSlot) end) S.soundSlot = nil end
   if settings ~= nil then
     pcall(saveSession)
     api.SaveSettings()
@@ -2681,7 +2688,29 @@ local function OnUnload()
   lastBgAlpha, lastTimerText, timersDirty = nil, {}, true
 end
 
-taskmaster_addon.OnLoad = OnLoad
+-- "!taskmaster" in chat resets the window, through the ChatBus addon when it is
+-- installed (the game gives CHAT_MESSAGE to one addon only, so Taskmaster doesn't take it)
+K.onChat = function(_, _, _, name, message)
+  local msg = type(message) == "string" and message:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
+  if msg ~= "!taskmaster" and msg ~= "!taskmaster reset" then return end
+  local me
+  pcall(function() me = api.Unit:GetUnitNameById(api.Unit:GetUnitId("player")) end)
+  if me == nil or name == nil or name == me then pcall(K.resetPosition) end
+end
+
+local function OnLoadWithChat()
+  OnLoad()
+  pcall(function()
+    local ok, bus = pcall(require, "ChatBus/bus")
+    if ok and type(bus) == "table" and type(bus.Register) == "function" and bus.Register("Taskmaster", K.onChat) then
+      S.chatBus = bus
+    end
+  end)
+end
+
+taskmaster_addon.OnLoad = OnLoadWithChat
+-- the gear next to Taskmaster in the game's addon list brings the window back
+taskmaster_addon.OnSettingToggle = function() pcall(K.resetPosition) end
 taskmaster_addon.OnUnload = OnUnload
 
 return taskmaster_addon
