@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.0",
+  version = "1.4.1",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -904,11 +904,11 @@ local function applyBackground()
 end
 
 -- Tooltip: a small HUD-styled box (same art as the Timers addon's tooltip)
-local function createTooltip(parent)
+local function createTooltip(parent, id)
   -- A child of the task window, so windows opened over the task list (like the
   -- inventory) also cover its tooltips. Falls back to a window of its own.
-  local okC, t = pcall(function() return parent:CreateChildWidget("emptywidget", "taskmasterTooltip", 0, true) end)
-  if not okC or t == nil then t = api.Interface:CreateEmptyWindow("taskmasterTooltip") end
+  local okC, t = pcall(function() return parent:CreateChildWidget("emptywidget", id or "taskmasterTooltip", 0, true) end)
+  if not okC or t == nil then t = api.Interface:CreateEmptyWindow(id or "taskmasterTooltip") end
   -- solid backing, so the task list under it doesn't show through
   pcall(function()
     local fill = t:CreateColorDrawable(0.04, 0.035, 0.03, 0.97, "background")
@@ -938,6 +938,8 @@ local function createTooltip(parent)
 end
 
 local function showTip(widget, text)
+  -- Settings has its own tooltip, so it draws on top of the Settings window
+  local tooltip = (S.tipUsePanel and S.panelTip) or tooltip
   if tooltip == nil or text == nil then return end
   pcall(function()
     -- one label per line, so tooltips can list several things
@@ -988,6 +990,7 @@ end
 local function hideTip()
   S.tipOwner = nil
   if tooltip ~= nil then pcall(function() tooltip:Show(false) end) end
+  if S.panelTip ~= nil then pcall(function() S.panelTip:Show(false) end) end
 end
 
 -- Mouse-over: OnEnter / OnLeave on the window and its parts (what the Timers addon
@@ -1003,6 +1006,8 @@ local function hook(widget, tip, partOfMain)
   pcall(function()
     widget:SetHandler("OnEnter", function()
       if partOfMain then enteredByEvent = true; S.claimed = true end
+      S.tipUsePanel = not partOfMain and settingsOpen
+        and (S.pop == nil or (widget ~= S.pop and widget ~= S.pop.label))
       local text = type(tip) == "function" and tip() or tip
       if text ~= nil then showTip(widget, text) end
     end)
@@ -1070,6 +1075,7 @@ S.pollRowTips = function()
   if found == S.polledRow then return end
   if found ~= nil then
     local text = found.tipFn()
+    S.tipUsePanel = false
     if text ~= nil then showTip(found.check, text) end
   elseif S.polledRow ~= nil and S.tipOwner == S.polledRow.check then
     hideTip()
@@ -2451,6 +2457,7 @@ local function createWindow()
   hook(w, nil, true) -- the drag hint is only on the title bar
 
   createSettings(w)
+  if panel ~= nil then pcall(function() S.panelTip = createTooltip(panel, "taskmasterPanelTip") end) end
   pcall(S.createPop)
 
   pcall(function() w:RemoveAllAnchors() end)
