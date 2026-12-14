@@ -753,7 +753,14 @@ K.addEscMenuButton = function()
       mc.bg:AddAnchor("BOTTOMRIGHT", mc, 0, mc.addonCount * 30 + 10)
     end
   end
-  configMenu.michaelClient:AddAddon("Taskmaster Reset", function() pcall(K.resetPosition) end)
+  local function onReset() pcall(K.resetPosition) end
+  configMenu.michaelClient:AddAddon("Taskmaster Reset", onReset)
+  -- the list keeps the first button made under a name, even from before a reload:
+  -- point it at this load's code
+  pcall(function()
+    local b = configMenu.michaelClient.addons["Taskmaster Reset"]
+    if b ~= nil then b:SetHandler("OnClick", onReset) end
+  end)
 end
 
 local function onClickSafe(widget, id, fn)
