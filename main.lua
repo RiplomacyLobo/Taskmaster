@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.3.6",
+  version = "1.3.7",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -753,7 +753,7 @@ K.addEscMenuButton = function()
       mc.bg:AddAnchor("BOTTOMRIGHT", mc, 0, mc.addonCount * 30 + 10)
     end
   end
-  configMenu.michaelClient:AddAddon("Taskmaster", function() pcall(K.resetPosition) end)
+  configMenu.michaelClient:AddAddon("Taskmaster Reset", function() pcall(K.resetPosition) end)
 end
 
 local function onClickSafe(widget, id, fn)
@@ -1253,7 +1253,21 @@ local function redraw()
   local timersOn = timersVisible and not popout
   if S.pop ~= nil and S.pop.on ~= (timersVisible and popout) then
     S.pop.on = timersVisible and popout
-    pcall(function() S.pop:Show(S.pop.on) end)
+    -- Once shown, the pop-out is parked off screen instead of hidden: showing a
+    -- window again replays the game's open animation, which resets its size
+    pcall(function()
+      if S.pop.on then
+        S.pop.place()
+        S.pop:SetAlpha(1)
+        if not S.pop.everShown then S.pop:Show(true) S.pop.everShown = true end
+      elseif S.pop.everShown then
+        S.pop:SetAlpha(0)
+        S.pop:RemoveAllAnchors()
+        S.pop:AddAnchor("TOPLEFT", "UIParent", -5000, -5000)
+      else
+        S.pop:Show(false)
+      end
+    end)
     S.pop.rescale = 3 -- the size set before it first shows may not stick: set it again
     lastTimerText.pop = nil
   end
@@ -1917,7 +1931,7 @@ end
 local function toggleMinimized()
   closeSettings()
   settings.minimized = not (settings.minimized == true)
-  K.soundState("Min", "quest_context_list", not settings.minimized)
+  K.soundState("Min", "achievement", not settings.minimized)
   api.SaveSettings()
   redraw()
 end
@@ -2485,12 +2499,15 @@ S.createPop = function()
     p.label:SetHandler("OnWheelUp", function() p.wheel(10) end)
     p.label:SetHandler("OnWheelDown", function() p.wheel(-10) end)
   end)
-  p:RemoveAllAnchors()
-  if settings.popX ~= nil then
-    p:AddAnchor("TOPLEFT", "UIParent", settings.popX, settings.popY)
-  else
-    p:AddAnchor("TOP", "UIParent", 0, 120)
+  p.place = function()
+    p:RemoveAllAnchors()
+    if settings.popX ~= nil then
+      p:AddAnchor("TOPLEFT", "UIParent", settings.popX, settings.popY)
+    else
+      p:AddAnchor("TOP", "UIParent", 0, 120)
+    end
   end
+  p.place()
   pcall(function() p:SetScale((settings.popScale or settings.uiScale or 100) / 100) end)
   -- Mouse wheel over the timers window makes it bigger or smaller
   local function wheel(step)
@@ -2547,10 +2564,7 @@ K.resetPosition = function()
     win:Show(true)
   end)
   pcall(function()
-    if S.pop ~= nil then
-      S.pop:RemoveAllAnchors()
-      S.pop:AddAnchor("TOP", "UIParent", 0, 120)
-    end
+    if S.pop ~= nil and S.pop.on then S.pop.place() end
   end)
   S.needPlace = true -- remembers the new spot on the next frame
   api.SaveSettings()
