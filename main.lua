@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.3.7",
+  version = "1.3.8",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1998,6 +1998,9 @@ local function createSettings(w)
   local okNative, p = pcall(function()
     local x = api.Interface:CreateWindow("taskmasterSettings", "Taskmaster", PANEL_W, height)
     pcall(function() x:SetTitle("Taskmaster") end)
+    -- no sound of its own: it stays open (parked off screen) after the first time,
+    -- so Taskmaster plays the open/close sounds itself
+    pcall(function() x:SetSounds("") end)
     pcall(function() x:SetCloseOnEscape(true) end)
     -- The X button parks the window like the cog does (see redraw), instead of
     -- really closing it, so reopening doesn't replay the game's opening animation
