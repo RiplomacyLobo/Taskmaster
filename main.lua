@@ -2573,6 +2573,13 @@ K.resetPosition = function()
     end
   end)
   S.needPlace = true -- remembers the new spot on the next frame
+  S.wasReset = true
+  pcall(function()
+    if S.pop ~= nil and S.pop.on then
+      local x, y = S.pop:GetOffset()
+      if x ~= nil then settings.popX, settings.popY = x, y end
+    end
+  end)
   api.SaveSettings()
   info("Window moved back to its default spot.")
 end
@@ -2590,6 +2597,13 @@ local function onUpdate(_, dt)
         if moved then info("Window was off screen, moved it back.") end
       else
         settings.screenX, settings.screenY = win:GetEffectiveOffset()
+        if S.wasReset then
+          -- keep the reset spot for next login too
+          S.wasReset = false
+          local x, y = win:GetOffset()
+          if x ~= nil then settings.posX, settings.posY = x, y end
+          api.SaveSettings()
+        end
       end
     end)
   end
