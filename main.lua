@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.3.3",
+  version = "1.3.4",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -2451,6 +2451,52 @@ S.createPop = function()
   S.pop = p
 end
 
+-- Screen size, erring large: the game may report it in pixels or in UI units
+K.screenSize = function()
+  local sw, sh = 0, 0
+  pcall(function()
+    local scale = tonumber(api.Interface:GetUIScale()) or 1
+    local w0, h0 = tonumber(UIParent:GetScreenWidth()), tonumber(UIParent:GetScreenHeight())
+    if w0 and h0 then sw, sh = math.max(w0, w0 * scale), math.max(h0, h0 * scale) end
+  end)
+  return sw, sh
+end
+
+-- A saved spot that is (mostly) off screen, e.g. after a resolution change, is
+-- pulled back so at least the title bar can be seen
+K.onScreen = function(x, y)
+  local sw, sh = K.screenSize()
+  if sw <= 0 or sh <= 0 then return x, y, false end
+  local ww = 300
+  pcall(function() ww = tonumber((win:GetEffectiveExtent())) or ww end)
+  if x > sw - 60 or x + ww < 60 or y < -5 or y > sh - 40 then
+    return math.max(0, math.min(x, sw - ww)), math.max(0, math.min(y, sh - 120)), true
+  end
+  return x, y, false
+end
+
+-- Puts the task window (and the pop-out timers) back at their default spots
+K.resetPosition = function()
+  settings.posX, settings.posY, settings.screenX, settings.screenY = nil, nil, nil, nil
+  settings.popX, settings.popY = nil, nil
+  S.placeTries = 0
+  pcall(function()
+    win:RemoveAllAnchors()
+    win:AddAnchor("TOPRIGHT", "UIParent", -260, 220)
+    win:SetAlpha(1)
+    win:Show(true)
+  end)
+  pcall(function()
+    if S.pop ~= nil then
+      S.pop:RemoveAllAnchors()
+      S.pop:AddAnchor("TOP", "UIParent", 0, 120)
+    end
+  end)
+  S.needPlace = true -- remembers the new spot on the next frame
+  api.SaveSettings()
+  info("Window moved back to its default spot.")
+end
+
 local function onUpdate(_, dt)
   dt = dt or 0
   if S.needPlace then
@@ -2459,7 +2505,9 @@ local function onUpdate(_, dt)
     S.needPlace = false
     pcall(function()
       if settings.screenX ~= nil and settings.screenY ~= nil and settings.posX ~= nil then
-        placeWindowAt(settings.screenX, settings.screenY)
+        local x, y, moved = K.onScreen(settings.screenX, settings.screenY)
+        placeWindowAt(x, y)
+        if moved then info("Window was off screen, moved it back.") end
       else
         settings.screenX, settings.screenY = win:GetEffectiveOffset()
       end
@@ -2571,8 +2619,16 @@ local function OnLoad()
   if not okC then reportError("reset", errC) end
   if not resumed then pcall(applyPendingReset) end
   win:SetHandler("OnUpdate", onUpdate)
-  win:SetHandler("OnEvent", function(_, event, a1, a2, a3)
-    if event == "MOUSE_DOWN" then
+  win:SetHandler("OnEvent", function(_, event, a1, a2, a3, a4)
+    if event == "CHAT_MESSAGE" then
+      -- type !taskmaster in any chat channel to bring the window back
+      local msg = type(a4) == "string" and a4:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
+      if msg == "!taskmaster" or msg == "!taskmaster reset" then
+        local me
+        pcall(function() me = api.Unit:UnitName("player") end)
+        if me == nil or a3 == nil or a3 == me then pcall(K.resetPosition) end
+      end
+    elseif event == "MOUSE_DOWN" then
       markActive()
     elseif event == "SPELLCAST_SUCCEEDED" then
       -- these also fire for your target and party members: only your own casts count
@@ -2589,6 +2645,7 @@ local function OnLoad()
     end
   end)
   pcall(function() win:RegisterEvent("QUEST_CONTEXT_UPDATED") end)
+  pcall(function() win:RegisterEvent("CHAT_MESSAGE") end)
   pcall(function() win:RegisterEvent("UPDATE_TODAY_ASSIGNMENT") end)
   for _, e in ipairs(ACTIVITY_EVENTS) do
     pcall(function() win:RegisterEvent(e) end)

@@ -69,7 +69,9 @@ Back to chorin'!
 
 ## Troubleshooting
 
-Errors show in chat as `[Taskmaster] ...`. If the game's icons or checkbox art can't load, the addon falls back to text buttons such as `[x]`.
+Errors show in chat as `[Taskmaster] ...`.
+
+**Can't find the window?** Type `!taskmaster` in any chat channel (party or guild works well) and it moves back to its default spot, along with the pop-out timers. Taskmaster also pulls the window back by itself if it loads off screen, e.g. after a resolution change. If the game's icons or checkbox art can't load, the addon falls back to text buttons such as `[x]`.
 
 ## Credits
 
