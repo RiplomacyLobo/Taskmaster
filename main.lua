@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.1",
+  version = "1.4.2",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1301,6 +1301,7 @@ local function redraw()
     if need > WIN_W - 58 - (win.clock and 36 or 12) then titleText = done .. "/" .. count end
   end
   win.title:SetText(titleText)
+  S.titleText = titleText
   -- Minimized with the timers hidden, the title bar shrinks to fit its text
   -- (about K.TITLE_CHAR_W pixels per character, plus the clock, cog and minimize icons)
   local winW = WIN_W
@@ -1723,6 +1724,15 @@ local function updateTimers()
         end)
       end
     elseif win.headTimers ~= nil then
+      -- Long timers: tighten the text so it doesn't run into the task count
+      -- (7h11m | 1h02m -> 7h11 | 1h02 -> 7h11|1h02)
+      local room = WIN_W - 58 - (win.clock and 36 or 12) - 10
+        - textWidth(win.title, S.titleText or "0/0", K.TITLE_CHAR_W)
+      if textWidth(win.headTimers, text, K.TIMER_CHAR_W) > room then
+        for k, part in ipairs(parts) do parts[k] = part:gsub("^(%d+h%d%d)m$", "%1") end
+        text = table.concat(parts, " | ")
+        if textWidth(win.headTimers, text, K.TIMER_CHAR_W) > room then text = table.concat(parts, "|") end
+      end
       local before = lastTimerText.head
       set(win.headTimers, "head", text)
       if before == nil or #before ~= #lastTimerText.head then redraw() end
