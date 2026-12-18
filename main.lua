@@ -1508,12 +1508,18 @@ local function redraw()
     end
     if settingsOpen then
       local names, a = K.listNames(), K.activeList()
-      win.listName:SetText(names[a] .. "  (" .. a .. " of " .. #names .. ")")
-      setColor(win.listPrev, #names > 1 and P.link or { 0.55, 0.52, 0.48 })
-      setColor(win.listNext, #names > 1 and P.link or { 0.55, 0.52, 0.48 })
-      setColor(win.listNew, #names < K.MAX_LISTS and P.link or { 0.55, 0.52, 0.48 })
-      setColor(win.listDelete, #names > 1 and (S.confirmDelete and RED or P.link) or { 0.55, 0.52, 0.48 })
-      win.listDelete:SetText(S.confirmDelete and "Sure?" or "Delete")
+      win.listName:SetText(names[a] .. (#names > 1 and ("  (" .. a .. "/" .. #names .. ")") or ""))
+      -- greyed out when they'd do nothing
+      local function enable(b, on)
+        if b.isLabel then setColor(b, on and P.link or { 0.55, 0.52, 0.48 })
+        else pcall(function() b:Enable(on) end) end
+      end
+      enable(win.listPrev, #names > 1)
+      enable(win.listNext, #names > 1)
+      enable(win.listNew, #names < K.MAX_LISTS)
+      enable(win.listRename, true)
+      enable(win.listDelete, #names > 1)
+      setButtonText(win.listDelete, S.confirmDelete and "Sure?" or "Delete")
       setCheck(win.showDayBox, settings.showDay ~= false, "Today")
       setCheck(win.showSessionBox, settings.showSession == true, "Session")
       setCheck(win.showTaskBox, settings.showTaskTimer ~= false, "Since last task")
@@ -2105,7 +2111,7 @@ local function createSettings(w)
   -- The game's own window (title bar, close button, Esc closes it) like the Timers
   -- addon; our dark panel if that isn't available.
   local TOP = 44
-  local height = TOP + 708
+  local height = TOP + 718
   local okNative, p = pcall(function()
     local x = api.Interface:CreateWindow("taskmasterSettings", "Taskmaster", PANEL_W, height)
     pcall(function() x:SetTitle("Taskmaster") end)
@@ -2142,7 +2148,7 @@ local function createSettings(w)
     end)
   else
     TOP = 34
-    height = TOP + 708
+    height = TOP + 718
     p = api.Interface:CreateEmptyWindow("taskmasterSettings")
     p:SetExtent(PANEL_W, height)
     createBackground(p)
@@ -2184,16 +2190,28 @@ local function createSettings(w)
 
   local y = TOP
   heading("taskmasterSetLists", y, "Lists")
-  w.listPrev = lbl("taskmasterListPrev", 16, y + 26, 18, "<", P.link, function()
+  -- Game buttons (they show a pressed state): < name > on top, then New / Rename / Delete
+  local function arrow(id, key, fallback, x, onClick)
+    local b = iconButton(p, id, skin(BUTTON_BASIC, key), nil, onClick, fallback, P.link)
+    pcall(function()
+      b:RemoveAllAnchors()
+      b:AddAnchor("TOPLEFT", p, x, y + 24)
+    end)
+    return b
+  end
+  w.listPrev = arrow("taskmasterListPrev", "PAGE_PREV", "<", 16, function()
     local n, a = #K.listNames(), K.activeList()
     K.switchList(a > 1 and a - 1 or n)
-  end, "Previous list")
-  w.listName = lbl("taskmasterListName", 36, y + 26, PANEL_W - 88, nil, P.text)
+  end)
+  hook(w.listPrev, "Previous list", false)
+  w.listName = lbl("taskmasterListName", 44, y + 26, PANEL_W - 88, nil, P.head)
   pcall(function() w.listName.style:SetAlign(ALIGN.CENTER) end)
-  w.listNext = lbl("taskmasterListNext", PANEL_W - 50, y + 26, 18, ">", P.link, function()
+  pcall(function() w.listName.style:SetFontSize(FONT_SIZE.LARGE) end)
+  w.listNext = arrow("taskmasterListNext", "PAGE_NEXT", ">", PANEL_W - 40, function()
     local n, a = #K.listNames(), K.activeList()
     K.switchList(a < n and a + 1 or 1)
-  end, "Next list")
+  end)
+  hook(w.listNext, "Next list", false)
   local function boxText()
     local t = ""
     pcall(function() t = win.edit:GetText() or "" end)
@@ -2201,18 +2219,20 @@ local function createSettings(w)
     if #t > 24 then t = string.sub(t, 1, 24) end
     return t
   end
-  w.listNew = lbl("taskmasterListNew", 16, y + 48, 80, "New list", P.link, function()
+  w.listNew = addButton(p, "taskmasterListNew", 16, y + 50, 84, "New list", function()
     local t = boxText()
     K.newList(t ~= "" and t or nil)
     if t ~= "" then pcall(function() win.edit:SetText("") end) end
-  end, "Starts an empty list. Type a name in the task box below first to name it")
-  w.listRename = lbl("taskmasterListRename", 110, y + 48, 70, "Rename", P.link, function()
+  end)
+  hook(w.listNew, "Starts an empty list. Type a name in the task box below first to name it", false)
+  w.listRename = addButton(p, "taskmasterListRename", 106, y + 50, 84, "Rename", function()
     local t = boxText()
     if t == "" then info("Type the new list name in the task box below, then click Rename.") return end
     K.renameList(t)
     pcall(function() win.edit:SetText("") end)
-  end, "Type the new name in the task box below, then click Rename")
-  w.listDelete = lbl("taskmasterListDelete", 196, y + 48, PANEL_W - 212, "Delete", P.link, function()
+  end)
+  hook(w.listRename, "Type the new name in the task box below, then click Rename", false)
+  w.listDelete = addButton(p, "taskmasterListDelete", 196, y + 50, PANEL_W - 212, "Delete", function()
     if #K.listNames() <= 1 then return end
     if S.confirmDelete then
       S.confirmDelete = false
@@ -2222,9 +2242,10 @@ local function createSettings(w)
       S.confirmMs = 4000 -- goes back to "Delete" by itself
       redraw()
     end
-  end, "Deletes this list and its tasks. Click twice to confirm")
+  end)
+  hook(w.listDelete, "Deletes this list and its tasks. Click twice to confirm", false)
 
-  y = y + 76
+  y = y + 86
   heading("taskmasterSetTasks", y, "Tasks")
   w.addHint = lbl("taskmasterSetAdd", 16, y + 26, PANEL_W - 32, "Add a task")
   w.edit = createEdit(p, "taskmasterEdit", PANEL_W - 122)
