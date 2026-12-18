@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.0",
+  version = "1.5.1",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -452,7 +452,57 @@ local function questChoices(typed, current)
   return out
 end
 
+-- Repeatable quests (not dailies): the game's IsCompleted stays true forever once
+-- you've done them, so for these Taskmaster watches the quest leave your quest log
+-- instead and counts that as done for the day. Known ones are listed; others are
+-- learned when IsCompleted says done while the quest is still in your log.
+K.REPEATABLE = { [6572] = true, [9000036] = true } -- Mistmerrow Basin, Harvest Festival Warriors
+K.isRepeatable = function(id)
+  if K.REPEATABLE[id] then return true end
+  return string.find("," .. (settings.repeatQuests or "") .. ",", "," .. id .. ",", 1, true) ~= nil
+end
+K.inLog = function(id)
+  local ok, title = pcall(function() return api.Quest:GetActiveQuestTitle(id) end)
+  return ok and type(title) == "string" and title ~= ""
+end
+K.turnedInToday = function(id)
+  local today = currentResetDay()
+  if today == nil then return false end
+  for qid, day in string.gmatch(settings.turnedIn or "", "(%d+):(%d+)") do
+    if tonumber(qid) == id and tonumber(day) == today then return true end
+  end
+  return false
+end
+K.markTurnedIn = function(id)
+  local today = currentResetDay()
+  if today == nil then return end
+  local keep = {}
+  for qid, day in string.gmatch(settings.turnedIn or "", "(%d+):(%d+)") do
+    if tonumber(qid) ~= id and tonumber(day) == today then keep[#keep + 1] = qid .. ":" .. day end
+  end
+  keep[#keep + 1] = id .. ":" .. today
+  settings.turnedIn = table.concat(keep, ";")
+end
+-- Called with the quest checks: notices repeatable quests leaving the log
+K.watchRepeatables = function()
+  S.wasInLog = S.wasInLog or {}
+  for _, t in ipairs(tasks) do
+    for _, id in ipairs(t.quest or {}) do
+      local inLog = K.inLog(id)
+      if inLog and not K.isRepeatable(id) then
+        local ok, done = pcall(function() return api.Quest:IsCompleted(id) end)
+        if ok and done == true then -- "done" but still in the log: a repeatable
+          settings.repeatQuests = ((settings.repeatQuests or "") == "" and "" or (settings.repeatQuests .. ",")) .. id
+        end
+      end
+      if K.isRepeatable(id) and S.wasInLog[id] == true and not inLog then K.markTurnedIn(id) end
+      S.wasInLog[id] = inLog
+    end
+  end
+end
+
 local function questDone(id)
+  if K.isRepeatable(id) then return K.turnedInToday(id) end
   for _, qid in ipairs(questGroupOf[id] or { id }) do
     local ok, isDone = pcall(function() return api.Quest:IsCompleted(qid) end)
     if ok and isDone == true then return true end
@@ -1969,6 +2019,7 @@ local function prefixQuestDone(name)
 end
 
 local function checkQuests()
+  pcall(K.watchRepeatables)
   local changed = false
   for _, t in ipairs(tasks) do
     -- progress through a task's linked quests, shown as 1/3 next to its name
