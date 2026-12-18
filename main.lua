@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.1",
+  version = "1.5.0",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
