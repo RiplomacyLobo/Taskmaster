@@ -1521,6 +1521,12 @@ local function redraw()
       enable(win.listNext, #names > 1)
       enable(win.listNew, #names < K.MAX_LISTS)
       enable(win.listRename, true)
+      setButtonText(win.listRename, S.renaming and "Save" or "Rename")
+      if win.listEdit ~= nil then
+        if not S.renaming then pcall(function() win.listEdit:ClearFocus() end) end
+        pcall(function() win.listEdit:Show(S.renaming == true) end)
+      end
+      win.listName:Show(not S.renaming)
       enable(win.listDelete, #names > 1)
       setButtonText(win.listDelete, S.confirmDelete and "Sure?" or "Delete")
       setCheck(win.showDayBox, settings.showDay ~= false, "Today")
@@ -1697,8 +1703,19 @@ K.activeList = function()
   return a
 end
 K.saveNames = function(names) settings.listNames = table.concat(names, "\n") end
+K.startRename = function()
+  if win == nil or win.listEdit == nil then return end
+  S.renaming = true
+  pcall(function() win.listEdit:SetText(K.listNames()[K.activeList()]) end)
+  redraw()
+  pcall(function() win.listEdit:SetFocus() end)
+end
 K.switchList = function(i)
   S.confirmDelete = false
+  if S.renaming then
+    S.renaming = false
+    pcall(function() win.listEdit:ClearFocus() end)
+  end
   local names, a = K.listNames(), K.activeList()
   if i < 1 or i > #names or i == a then return end
   pcall(cancelEdit)
@@ -2012,6 +2029,7 @@ local function closeSettings()
   clearFocus() -- hiding an edit box that has focus can hang the client
   hideTip()
   settingsOpen = false
+  S.renaming = false
   K.soundState("Settings", "config", false)
   cancelEdit()
   redraw()
@@ -2114,7 +2132,7 @@ local function createSettings(w)
   -- The game's own window (title bar, close button, Esc closes it) like the Timers
   -- addon; our dark panel if that isn't available.
   local TOP = 44
-  local height = TOP + 762
+  local height = TOP + 728
   local okNative, p = pcall(function()
     local x = api.Interface:CreateWindow("taskmasterSettings", "Taskmaster", PANEL_W, height)
     pcall(function() x:SetTitle("Taskmaster") end)
@@ -2151,7 +2169,7 @@ local function createSettings(w)
     end)
   else
     TOP = 34
-    height = TOP + 762
+    height = TOP + 728
     p = api.Interface:CreateEmptyWindow("taskmasterSettings")
     p:SetExtent(PANEL_W, height)
     createBackground(p)
@@ -2228,7 +2246,7 @@ local function createSettings(w)
     w.listName:AddAnchor("RIGHT", w.listNext, "LEFT", -2, 2)
     w.listName:SetHeight(20)
   end)
-  -- Its own name box, so list names never go through the task box
+  -- Rename edits the name in place: the name turns into a text box until saved
   local function boxText()
     local t = ""
     pcall(function() t = win.listEdit:GetText() or "" end)
@@ -2236,26 +2254,33 @@ local function createSettings(w)
     if #t > 24 then t = string.sub(t, 1, 24) end
     return t
   end
-  local function rename()
+  local function save()
     local t = boxText()
-    if t == "" then return end
-    K.renameList(t)
-    pcall(function() win.listEdit:SetText("") win.listEdit:ClearFocus() end)
+    pcall(function() win.listEdit:ClearFocus() end)
+    S.renaming = false
+    if t ~= "" then K.renameList(t) else redraw() end
   end
-  w.listEdit = createEdit(p, "taskmasterListEdit", PANEL_W - 122, "List name", rename)
+  w.listEdit = createEdit(p, "taskmasterListEdit", PANEL_W - 96, "List name", save)
   if w.listEdit ~= nil then
-    pcall(function() w.listEdit:SetMaxTextLength(24) end)
-    pcall(function() w.listEdit:AddAnchor("TOPLEFT", p, 16, y + 62) end)
+    pcall(function()
+      w.listEdit:SetMaxTextLength(24)
+      w.listEdit:AddAnchor("LEFT", w.listPrev, "RIGHT", 4, 0)
+      w.listEdit:AddAnchor("RIGHT", w.listNext, "LEFT", -4, 0)
+      w.listEdit:Show(false)
+    end)
   end
-  w.listRename = addButton(p, "taskmasterListRename", PANEL_W - 98, y + 60, 82, "Rename", rename)
-  hook(w.listRename, "Gives this list the name typed in the box", false)
-  w.listNew = addButton(p, "taskmasterListNew", 16, y + 92, 130, "New list", function()
-    local t = boxText()
-    K.newList(t ~= "" and t or nil)
-    pcall(function() win.listEdit:SetText("") win.listEdit:ClearFocus() end)
+  w.listNew = addButton(p, "taskmasterListNew", 16, y + 60, 84, "New list", function()
+    K.newList()
+    K.startRename() -- name it straight away
   end)
-  hook(w.listNew, "Starts an empty list, named from the box if you typed a name", false)
-  w.listDelete = addButton(p, "taskmasterListDelete", 154, y + 92, PANEL_W - 170, "Delete", function()
+  hook(w.listNew, "Starts an empty list", false)
+  w.listRename = addButton(p, "taskmasterListRename", 106, y + 60, 84, "Rename", function()
+    if S.renaming then save() else K.startRename() end
+  end)
+  hook(w.listRename, function()
+    return S.renaming and "Saves the name (or press Enter)" or "Type a new name for this list"
+  end, false)
+  w.listDelete = addButton(p, "taskmasterListDelete", 196, y + 60, PANEL_W - 212, "Delete", function()
     if #K.listNames() <= 1 then return end
     if S.confirmDelete then
       S.confirmDelete = false
@@ -2268,7 +2293,7 @@ local function createSettings(w)
   end)
   hook(w.listDelete, "Deletes this list and its tasks. Click twice to confirm", false)
 
-  y = y + 130
+  y = y + 96
   heading("taskmasterSetTasks", y, "Tasks")
   w.addHint = lbl("taskmasterSetAdd", 16, y + 26, PANEL_W - 32, "Add a task")
   w.edit = createEdit(p, "taskmasterEdit", PANEL_W - 122)
