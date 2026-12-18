@@ -456,7 +456,8 @@ end
 -- you've done them, so for these Taskmaster watches the quest leave your quest log
 -- instead and counts that as done for the day. Known ones are listed; others are
 -- learned when IsCompleted says done while the quest is still in your log.
-K.REPEATABLE = { [6572] = true, [9000036] = true } -- Mistmerrow Basin, Harvest Festival Warriors
+K.REPEATABLE = { [6572] = true, [9000036] = true, -- Mistmerrow Basin, Harvest Festival Warriors
+  [7576] = true, [7577] = true, [7578] = true, [7579] = true, [7580] = true, [7591] = true } -- Guild: material turn-ins (aa-classic.com marks these Repeatable)
 K.isRepeatable = function(id)
   if K.REPEATABLE[id] then return true end
   return string.find("," .. (settings.repeatQuests or "") .. ",", "," .. id .. ",", 1, true) ~= nil
