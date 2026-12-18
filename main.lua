@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.4.2",
+  version = "1.5.0",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1293,7 +1293,12 @@ local function redraw()
   -- With all three timers in the title bar there's no room for the word
   local three = compact and settings.showDay ~= false and settings.showSession == true
     and settings.showTaskTimer ~= false
-  local titleText = ((three or minimized) and "" or "TASKS  ") .. done .. "/" .. count
+  local listWord = "TASKS"
+  pcall(function()
+    local names = K.listNames()
+    if #names > 1 then listWord = string.upper(names[K.activeList()]) end
+  end)
+  local titleText = ((three or minimized) and "" or (listWord .. "  ")) .. done .. "/" .. count
   -- Compact title bar: drop "TASKS" only if it would actually touch the timers
   if compact and not minimized and not three then
     local head = lastTimerText.head or "0m | 0m"
@@ -1502,6 +1507,13 @@ local function redraw()
       end
     end
     if settingsOpen then
+      local names, a = K.listNames(), K.activeList()
+      win.listName:SetText(names[a] .. "  (" .. a .. " of " .. #names .. ")")
+      setColor(win.listPrev, #names > 1 and P.link or { 0.55, 0.52, 0.48 })
+      setColor(win.listNext, #names > 1 and P.link or { 0.55, 0.52, 0.48 })
+      setColor(win.listNew, #names < K.MAX_LISTS and P.link or { 0.55, 0.52, 0.48 })
+      setColor(win.listDelete, #names > 1 and (S.confirmDelete and RED or P.link) or { 0.55, 0.52, 0.48 })
+      win.listDelete:SetText(S.confirmDelete and "Click again to delete" or "Delete")
       setCheck(win.showDayBox, settings.showDay ~= false, "Today")
       setCheck(win.showSessionBox, settings.showSession == true, "Session")
       setCheck(win.showTaskBox, settings.showTaskTimer ~= false, "Since last task")
@@ -1656,6 +1668,76 @@ local function untickDaily()
     saveTasks()
     redraw()
   end
+end
+
+-- Task lists ----------------------------------------------------------------------
+-- The list in use lives in settings.tasks as always. The others are kept as
+-- settings.tasksList<n> (same format), with the reset day they were put away on,
+-- so a list picked up after a daily reset has its daily tasks unticked.
+K.MAX_LISTS = 6
+K.listNames = function()
+  local names = {}
+  for line in string.gmatch(settings.listNames or "", "[^\n]+") do names[#names + 1] = line end
+  if #names == 0 then names[1] = "Main" end
+  return names
+end
+K.activeList = function()
+  local n = #K.listNames()
+  local a = tonumber(settings.activeList) or 1
+  if a < 1 or a > n then a = 1 end
+  return a
+end
+K.saveNames = function(names) settings.listNames = table.concat(names, "\n") end
+K.switchList = function(i)
+  local names, a = K.listNames(), K.activeList()
+  if i < 1 or i > #names or i == a then return end
+  pcall(cancelEdit)
+  saveTasks()
+  settings["tasksList" .. a] = settings.tasks
+  settings["listDay" .. a] = currentResetDay()
+  settings.tasks = settings["tasksList" .. i] or ""
+  settings.taskFormat = 5
+  settings["tasksList" .. i] = nil
+  settings.activeList = i
+  loadTasks()
+  local day, today = tonumber(settings["listDay" .. i]), currentResetDay()
+  if day ~= nil and today ~= nil and today > day then untickDaily() end
+  saveTasks()
+  redraw()
+end
+K.newList = function(name)
+  local names = K.listNames()
+  if #names >= K.MAX_LISTS then info("You can have up to " .. K.MAX_LISTS .. " lists.") return end
+  names[#names + 1] = name or ("List " .. (#names + 1))
+  K.saveNames(names)
+  settings["tasksList" .. #names] = ""
+  K.switchList(#names)
+end
+K.renameList = function(name)
+  if name == nil or name == "" then return end
+  local names = K.listNames()
+  names[K.activeList()] = name
+  K.saveNames(names)
+  api.SaveSettings()
+  redraw()
+end
+K.deleteList = function()
+  local names, a = K.listNames(), K.activeList()
+  if #names <= 1 then return end
+  -- move to a neighbour first, then close the gap in the stored lists
+  local to = (a < #names) and a + 1 or a - 1
+  K.switchList(to)
+  local n = #names
+  for j = a, n - 1 do
+    settings["tasksList" .. j] = settings["tasksList" .. (j + 1)]
+    settings["listDay" .. j] = settings["listDay" .. (j + 1)]
+  end
+  settings["tasksList" .. n], settings["listDay" .. n] = nil, nil
+  table.remove(names, a)
+  K.saveNames(names)
+  settings.activeList = (to > a) and to - 1 or to
+  api.SaveSettings()
+  redraw()
 end
 
 -- New session started: catch up on a daily reset that happened since the last one
@@ -2022,7 +2104,7 @@ local function createSettings(w)
   -- The game's own window (title bar, close button, Esc closes it) like the Timers
   -- addon; our dark panel if that isn't available.
   local TOP = 44
-  local height = TOP + 632
+  local height = TOP + 708
   local okNative, p = pcall(function()
     local x = api.Interface:CreateWindow("taskmasterSettings", "Taskmaster", PANEL_W, height)
     pcall(function() x:SetTitle("Taskmaster") end)
@@ -2059,7 +2141,7 @@ local function createSettings(w)
     end)
   else
     TOP = 34
-    height = TOP + 632
+    height = TOP + 708
     p = api.Interface:CreateEmptyWindow("taskmasterSettings")
     p:SetExtent(PANEL_W, height)
     createBackground(p)
@@ -2100,6 +2182,47 @@ local function createSettings(w)
   end
 
   local y = TOP
+  heading("taskmasterSetLists", y, "Lists")
+  w.listPrev = lbl("taskmasterListPrev", 16, y + 26, 18, "<", P.link, function()
+    local n, a = #K.listNames(), K.activeList()
+    K.switchList(a > 1 and a - 1 or n)
+  end, "Previous list")
+  w.listName = lbl("taskmasterListName", 36, y + 26, PANEL_W - 88, nil, P.text)
+  pcall(function() w.listName.style:SetAlign(ALIGN.CENTER) end)
+  w.listNext = lbl("taskmasterListNext", PANEL_W - 50, y + 26, 18, ">", P.link, function()
+    local n, a = #K.listNames(), K.activeList()
+    K.switchList(a < n and a + 1 or 1)
+  end, "Next list")
+  local function boxText()
+    local t = ""
+    pcall(function() t = win.edit:GetText() or "" end)
+    t = trim(string.gsub(t, "[\r\n]", " "))
+    if #t > 24 then t = string.sub(t, 1, 24) end
+    return t
+  end
+  w.listNew = lbl("taskmasterListNew", 16, y + 48, 80, "New list", P.link, function()
+    local t = boxText()
+    K.newList(t ~= "" and t or nil)
+    if t ~= "" then pcall(function() win.edit:SetText("") end) end
+  end, "Starts an empty list. Type a name in the task box below first to name it")
+  w.listRename = lbl("taskmasterListRename", 110, y + 48, 70, "Rename", P.link, function()
+    local t = boxText()
+    if t == "" then info("Type the new list name in the task box below, then click Rename.") return end
+    K.renameList(t)
+    pcall(function() win.edit:SetText("") end)
+  end, "Type the new name in the task box below, then click Rename")
+  w.listDelete = lbl("taskmasterListDelete", 196, y + 48, PANEL_W - 212, "Delete", P.link, function()
+    if #K.listNames() <= 1 then return end
+    if S.confirmDelete then
+      S.confirmDelete = false
+      K.deleteList()
+    else
+      S.confirmDelete = true
+      redraw()
+    end
+  end, "Deletes this list and its tasks. Click twice to confirm")
+
+  y = y + 76
   heading("taskmasterSetTasks", y, "Tasks")
   w.addHint = lbl("taskmasterSetAdd", 16, y + 26, PANEL_W - 32, "Add a task")
   w.edit = createEdit(p, "taskmasterEdit", PANEL_W - 122)
@@ -2298,8 +2421,18 @@ local function createWindow()
   w.title = addLabel(w, "taskmasterTitle", w.clock and 36 or 12, 10, 150, 18)
   pcall(function() w.title.style:SetFontSize(FONT_SIZE.LARGE) end)
   enableDrag(w.title, w)
+  -- With more than one list, clicking the title switches to the next one
+  onClickSafe(w.title, "title", function()
+    local shift = false
+    pcall(function() shift = api.Input:IsShiftKeyDown() == true end)
+    if shift then return end -- that's a drag
+    local n, a = #K.listNames(), K.activeList()
+    if n > 1 then K.switchList(a < n and a + 1 or 1) end
+  end)
   main(w.title, function()
-    return settings.locked == true and "Window locked (unlock in Settings)" or "Shift+click to drag"
+    local tip = settings.locked == true and "Window locked (unlock in Settings)" or "Shift+click to drag"
+    if #K.listNames() > 1 then tip = "Click: next list (" .. K.listNames()[K.activeList() % #K.listNames() + 1] .. ")\n" .. tip end
+    return tip
   end)
 
   -- Compact timers in the title bar (Settings > Timers > Show in the title bar)
