@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.0",
+  version = "1.5.1",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -1513,7 +1513,7 @@ local function redraw()
       setColor(win.listNext, #names > 1 and P.link or { 0.55, 0.52, 0.48 })
       setColor(win.listNew, #names < K.MAX_LISTS and P.link or { 0.55, 0.52, 0.48 })
       setColor(win.listDelete, #names > 1 and (S.confirmDelete and RED or P.link) or { 0.55, 0.52, 0.48 })
-      win.listDelete:SetText(S.confirmDelete and "Click again to delete" or "Delete")
+      win.listDelete:SetText(S.confirmDelete and "Sure?" or "Delete")
       setCheck(win.showDayBox, settings.showDay ~= false, "Today")
       setCheck(win.showSessionBox, settings.showSession == true, "Session")
       setCheck(win.showTaskBox, settings.showTaskTimer ~= false, "Since last task")
