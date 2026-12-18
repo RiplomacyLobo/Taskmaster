@@ -37,8 +37,8 @@ Back to chorin'!
 - **Days** (Mon to Sun): click days to show a task on those days only. With no days picked (the default), it shows every day.
 - **Daily quests** link the task to one or more daily quests, and the task ticks itself once all of them are turned in. Once at least one is done it shows progress as a percentage, like **CR  33%**, and hovering over the task lists each quest as Done or 0/1. Start typing a quest's name in the task name box, and matching quests appear below it. Click one to link it, and the box clears. Shift+click to link it and keep the search, so you can pick several from one search (up to 6); the box clears when you let go of Shift. Then type your own name for the task, such as **CR** or **Mining daily**, and click Add. If you leave the name empty, the first quest's name is used. Click the linked quests line to unlink them. A new task named exactly like a daily quest is linked automatically. Family Quests and Guild contracts are built in. Other daily contracts are learned the first time the game shows them to you. A task named like the start of a contract, such as **Family Quest** or **Guild**, ticks itself when any contract starting with that name followed by a colon is done, for example "Family Quest: Local Stew" or "Guild: Lumber".
 - **When** picks when daily tasks untick:
-  - **Next login after the daily reset** (default): playing through midnight keeps your ticks until your next session.
-  - **Right at the daily reset**: ticks clear at midnight even mid-session.
+  - **Right at reset** (default): ticks clear at midnight ET, even if you're still playing.
+  - **Next login**: playing through midnight keeps your ticks until you next log in. If you stay logged in overnight, they stay ticked.
 - While Settings is open, each task shows **move up / move down / remove** buttons. Click a task to load it for **editing**, change it, then click **Save**. Click the task again to cancel.
 
 **Timers**

@@ -279,7 +279,7 @@ end
 -- after the daily reset, so playing through midnight keeps your ticks; "reset" = right
 -- at the daily reset (midnight US Eastern), even mid-session.
 local function resetMode()
-  return settings.resetMode == "reset" and "reset" or "session"
+  return settings.resetMode == "session" and "session" or "reset"
 end
 
 -- Timers ------------------------------------------------------------------------
@@ -1588,8 +1588,8 @@ local function redraw()
       win.idleBox:SetText("Idle pause: " .. (idleMinutes() > 0 and (idleMinutes() .. "m") or "off"))
       setCheck(win.dailyBox, newIsDaily, "Untick at daily reset (midnight ET)")
       win.timesBox:SetText("Repeat: " .. (newTimes == 1 and "once" or (newTimes .. "x")))
-      win.modeBox:SetText(resetMode() == "reset" and "When: right at the daily reset"
-        or "When: next login after the daily reset")
+      setCheck(win.modeReset, resetMode() == "reset", "Right at reset")
+      setCheck(win.modeLogin, resetMode() == "session", "Next login")
       setCheck(win.lockBox, settings.locked == true, "Lock position")
       setCheck(win.soundBox, settings.taskSound ~= false, "Sounds")
       setCheck(win.optionalBox, newOptional, "Optional (not counted in the total)")
@@ -2358,11 +2358,16 @@ local function createSettings(w)
     newIsDaily = not newIsDaily
     redraw()
   end, "Daily tasks untick themselves at the daily reset")
-  w.modeBox = lbl("taskmasterResetMode", 38, y + 96, PANEL_W - 54, nil, P.link, function()
-    settings.resetMode = (resetMode() == "reset") and "session" or "reset"
+  w.modeReset = check("taskmasterModeReset", 38, y + 96, 120, function()
+    settings.resetMode = "reset"
     api.SaveSettings()
     redraw()
-  end, "Click to switch")
+  end, "Daily tasks untick at midnight ET, even if you're still playing")
+  w.modeLogin = check("taskmasterModeLogin", 160, y + 96, PANEL_W - 176, function()
+    settings.resetMode = "session"
+    api.SaveSettings()
+    redraw()
+  end, "Daily tasks untick the next time you log in after midnight ET. If you stay logged in overnight, they stay ticked")
   w.timesBox = lbl("taskmasterTimes", 16, y + 118, PANEL_W - 32, nil, P.link, function()
     newTimes = newTimes % MAX_TIMES + 1
     redraw()
