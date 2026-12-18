@@ -1689,6 +1689,7 @@ K.activeList = function()
 end
 K.saveNames = function(names) settings.listNames = table.concat(names, "\n") end
 K.switchList = function(i)
+  S.confirmDelete = false
   local names, a = K.listNames(), K.activeList()
   if i < 1 or i > #names or i == a then return end
   pcall(cancelEdit)
@@ -2218,6 +2219,7 @@ local function createSettings(w)
       K.deleteList()
     else
       S.confirmDelete = true
+      S.confirmMs = 4000 -- goes back to "Delete" by itself
       redraw()
     end
   end, "Deletes this list and its tasks. Click twice to confirm")
@@ -2750,6 +2752,13 @@ end
 
 local function onUpdate(_, dt)
   dt = dt or 0
+  if S.confirmDelete then
+    S.confirmMs = (S.confirmMs or 0) - dt
+    if S.confirmMs <= 0 or not settingsOpen then
+      S.confirmDelete = false
+      pcall(redraw)
+    end
+  end
   if (S.winRescale or 0) > 0 then
     S.winRescale = S.winRescale - 1
     pcall(function() win:SetScale((settings.uiScale or 100) / 100) end)
