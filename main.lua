@@ -473,6 +473,9 @@ K.turnedInToday = function(id)
   end
   return false
 end
+K.countsTurnIns = function(t)
+  return t.quest ~= nil and #t.quest == 1 and (t.times or 1) > 1 and K.isRepeatable(t.quest[1])
+end
 K.markTurnedIn = function(id)
   local today = currentResetDay()
   if today == nil then return end
@@ -495,7 +498,11 @@ K.watchRepeatables = function()
           settings.repeatQuests = ((settings.repeatQuests or "") == "" and "" or (settings.repeatQuests .. ",")) .. id
         end
       end
-      if K.isRepeatable(id) and S.wasInLog[id] == true and not inLog then K.markTurnedIn(id) end
+      if K.isRepeatable(id) and S.wasInLog[id] == true and not inLog then
+        K.markTurnedIn(id)
+        S.justTurnedIn = S.justTurnedIn or {}
+        S.justTurnedIn[#S.justTurnedIn + 1] = id
+      end
       S.wasInLog[id] = inLog
     end
   end
@@ -2021,6 +2028,17 @@ end
 local function checkQuests()
   pcall(K.watchRepeatables)
   local changed = false
+  -- A task linked to one repeatable quest and set to repeat counts one per turn-in
+  for _, id in ipairs(S.justTurnedIn or {}) do
+    for _, t in ipairs(tasks) do
+      if not t.done and K.countsTurnIns(t) and t.quest[1] == id then
+        setCount(t, (t.count or 0) + 1)
+        if t.done then markTook(t) end
+        changed = true
+      end
+    end
+  end
+  S.justTurnedIn = nil
   for _, t in ipairs(tasks) do
     -- progress through a task's linked quests, shown as 1/3 next to its name
     if not t.done and t.quest ~= nil and #t.quest > 1 then
@@ -2031,7 +2049,7 @@ local function checkQuests()
         changed = true
       end
     end
-    if not t.done and ((t.quest ~= nil and allQuestsDone(t.quest))
+    if not t.done and not K.countsTurnIns(t) and ((t.quest ~= nil and allQuestsDone(t.quest))
         or (t.quest == nil and prefixQuestDone(t.name))) then
       do
         setCount(t, t.times or 1)
