@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.1",
+  version = "1.5.2",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -2220,6 +2220,14 @@ local function createSettings(w)
     -- so Taskmaster plays the open/close sounds itself
     pcall(function() x:SetSounds("") end)
     pcall(function() x:SetCloseOnEscape(true) end)
+    -- Settings stays pinned beside the list, so it can't be dragged: the game's
+    -- own title-bar drag on a window anchored to another one crashed the client
+    pcall(function() x:EnableDrag(false) end)
+    pcall(function() x.titleBar:EnableDrag(false) end)
+    pcall(function() x.titleBar:SetHandler("OnDragStart", function() end) end)
+    pcall(function() x.titleBar:SetHandler("OnDragStop", function() end) end)
+    pcall(function() x:SetHandler("OnDragStart", function() end) end)
+    pcall(function() x:SetHandler("OnDragStop", function() end) end)
     -- The X button parks the window like the cog does (see redraw), instead of
     -- really closing it, so reopening doesn't replay the game's opening animation
     pcall(function()
