@@ -1000,8 +1000,20 @@ local function showTip(widget, text)
   pcall(function()
     -- one label per line, so tooltips can list several things
     local parts = {}
+    local function add(line) if #parts < #tooltip.lines then parts[#parts + 1] = line end end
+    -- long lines wrap at word breaks so they stay inside the window
+    local maxChars = 40
     for line in (text .. "\n"):gmatch("(.-)\n") do
-      if #parts < #tooltip.lines then parts[#parts + 1] = line end
+      local cur = ""
+      for word in line:gmatch("%S+") do
+        if cur ~= "" and #cur + 1 + #word > maxChars then
+          add(cur)
+          cur = word
+        else
+          cur = (cur == "") and word or (cur .. " " .. word)
+        end
+      end
+      add(cur)
     end
     local w = 0
     for i, l in ipairs(tooltip.lines) do
