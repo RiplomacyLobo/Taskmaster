@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.2",
+  version = "1.5.3",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -73,7 +73,7 @@ local K = {
   TITLE_CHAR_W = 8.5,     -- rough width of a title character, for the shrunken title bar
   PANEL_SCALE_MS = 1000,  -- keep re-applying Size to Settings this long after it opens
   PANEL_FRAME_TOP = 0,    -- how far the Settings frame sticks out above its reported top
-  MAX_LINKS = 6,          -- quests per task
+  MAX_LINKS = 12,         -- quests per task
 }
 local S = {
   panelLive = false,      -- Settings window actually shown (it may be parked off screen)
@@ -979,7 +979,7 @@ local function createTooltip(parent, id)
     bg:SetInset(7, 7, 6, 7)
   end)
   t.lines = {}
-  for i = 1, 8 do
+  for i = 1, 16 do
     local l = t:CreateChildWidget("label", "taskmasterTooltipText" .. (i == 1 and "" or i), 0, true)
     l:AddAnchor("TOPLEFT", t, 10, 6 + (i - 1) * 16)
     pcall(function() l:SetAutoResize(true) end)
