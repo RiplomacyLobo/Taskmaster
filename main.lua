@@ -73,7 +73,7 @@ local K = {
   TITLE_CHAR_W = 8.5,     -- rough width of a title character, for the shrunken title bar
   PANEL_SCALE_MS = 1000,  -- keep re-applying Size to Settings this long after it opens
   PANEL_FRAME_TOP = 0,    -- how far the Settings frame sticks out above its reported top
-  MAX_LINKS = 12,         -- quests per task
+  MAX_LINKS = 30,         -- quests per task
 }
 local S = {
   panelLive = false,      -- Settings window actually shown (it may be parked off screen)
@@ -2708,9 +2708,24 @@ local function createWindow()
     row.tipFn = function()
         local t = row.ti and tasks[row.ti]
         if t == nil or t.quest == nil or #t.quest == 0 then return nil end
-        local out = {}
+        -- quests still to do first; past 12 lines the rest is summed up
+        local todo, done = {}, {}
         for _, id in ipairs(t.quest) do
-          out[#out + 1] = knownTitle(id) .. ":  " .. (questDone(id) and "Done" or "0/1")
+          if questDone(id) then done[#done + 1] = id else todo[#todo + 1] = id end
+        end
+        local out, room = {}, 12
+        if #t.quest > room then room = room - 1 end
+        for _, id in ipairs(todo) do
+          if #out < room then out[#out + 1] = knownTitle(id) .. ":  0/1" end
+        end
+        for _, id in ipairs(done) do
+          if #out < room then out[#out + 1] = knownTitle(id) .. ":  Done" end
+        end
+        local hidden = #t.quest - #out
+        if hidden > 0 then
+          local hiddenTodo = math.max(0, #todo - #out)
+          out[#out + 1] = "+" .. hidden .. " more (" .. (#done) .. "/" .. #t.quest .. " done)"
+          if hiddenTodo == 0 then out[#out] = "+" .. hidden .. " more done" end
         end
         return table.concat(out, "\n")
       end
