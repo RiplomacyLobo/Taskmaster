@@ -72,7 +72,7 @@ Back to chorin'!
 
 Errors show in chat as `[Taskmaster] ...`.
 
-**Can't find the window?** Press Escape and click **Taskmaster Reset** under **Addon Options** (left of the game menu): the window (and the pop-out timers) move to the middle of the screen. The gear next to Taskmaster in the game's addon list does the same. Typing `!taskmaster` in chat does the same (it works with or without the ChatBus addon; with ChatBus, chat is shared nicely with other addons). Taskmaster also pulls the window back by itself if it loads off screen, e.g. after a resolution change.
+**Can't find the window?** Press Escape and click **Taskmaster Reset** under **Addon Options** (left of the game menu): the window (and the pop-out timers) move to the middle of the screen. The gear next to Taskmaster in the game's addon list does the same. Taskmaster also pulls the window back by itself if it loads off screen, e.g. after a resolution change.
 
 ## Credits
 
