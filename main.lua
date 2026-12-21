@@ -28,7 +28,7 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.3",
+  version = "1.5.4",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
@@ -3109,7 +3109,14 @@ end
 
 local function OnUnload()
   clearFocus()
-  if S.chatBus ~= nil then pcall(S.chatBus.Unregister, "Taskmaster") S.chatBus = nil end
+  if S.chatBus ~= nil then
+    pcall(S.chatBus.Unregister, "Taskmaster")
+    S.chatBus = nil
+  elseif S.chatHooked then
+    -- release the chat hook taken in OnLoad
+    pcall(function() api.On("CHAT_MESSAGE", function() return end) end)
+    S.chatHooked = false
+  end
   for _, name in ipairs({ "Settings", "Min", "Timers", "Pop" }) do
     local sw = S.soundSlots and S.soundSlots[name]
     if sw ~= nil then pcall(function() sw:SetSounds("") sw:Show(false) api.Interface:Free(sw) end) end
@@ -3130,8 +3137,9 @@ local function OnUnload()
   lastBgAlpha, lastTimerText, timersDirty = nil, {}, true
 end
 
--- "!taskmaster" in chat resets the window, through the ChatBus addon when it is
--- installed (the game gives CHAT_MESSAGE to one addon only, so Taskmaster doesn't take it)
+-- "!taskmaster" in chat resets the window. Chat goes through the ChatBus addon when
+-- it is installed (the game gives CHAT_MESSAGE to one addon only, and ChatBus shares
+-- it); without ChatBus, Taskmaster hooks chat itself, as the ChatBus docs suggest
 K.onChat = function(_, _, _, name, message)
   local msg = type(message) == "string" and message:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
   if msg ~= "!taskmaster" and msg ~= "!taskmaster reset" then return end
@@ -3147,6 +3155,10 @@ local function OnLoadWithChat()
     local ok, bus = pcall(require, "ChatBus/bus")
     if ok and type(bus) == "table" and type(bus.Register) == "function" and bus.Register("Taskmaster", K.onChat) then
       S.chatBus = bus
+    else
+      -- ChatBus is not installed (or refused the listener): hook chat directly
+      api.On("CHAT_MESSAGE", K.onChat)
+      S.chatHooked = true
     end
   end)
 end
