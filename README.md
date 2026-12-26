@@ -5,7 +5,7 @@ Back to chorin'!
 
 ## Features
 
-- **Your own task list** (up to 25 tasks) with a done / total count and a progress bar.
+- **Your own task list** with a done / total count and a progress bar. Add as many tasks as you like: past 15, scroll the list with the mouse wheel.
 - **Daily tasks** untick themselves at the daily reset (midnight US Eastern, the server reset).
 - **Daily quests** can be linked to a task, which then ticks itself when you turn them in. One task can cover a whole chain, like all three Crimson Omens, under any name you like.
 - Tasks can be set for **certain weekdays** only, and marked **optional** so they don't count toward the total.

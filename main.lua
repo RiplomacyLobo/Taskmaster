@@ -28,13 +28,14 @@ local api = require("api")
 local taskmaster_addon = {
   name = "Taskmaster",
   author = "Leviathan",
-  version = "1.5.4",
+  version = "1.6.0",
   desc = "Daily task checklist with progress, play-time timers and time per task.",
 }
 
 local SETTINGS_ID = "taskmaster"
 -- Earlier names of this addon, newest first, to bring settings over from
-local MAX_TASKS = 25
+local MAX_TASKS = 500     -- per list; only a safety net, the list scrolls
+local VISIBLE_ROWS = 15   -- rows on screen before the list scrolls
 local MAX_NAME = 40
 local MAX_ERRORS_SHOWN = 3
 
@@ -1473,9 +1474,13 @@ local function redraw()
   local editing = settingsOpen
   local wd = todayWeekday()
   local DAY_LETTERS = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
-  for slot = 1, MAX_TASKS do
+  -- only VISIBLE_ROWS rows exist; the mouse wheel scrolls through longer lists
+  local vis = math.min(nShown, VISIBLE_ROWS)
+  local maxScroll = nShown - vis
+  S.scroll = math.max(0, math.min(S.scroll or 0, maxScroll))
+  for slot = 1, VISIBLE_ROWS do
     local row = win.rows[slot]
-    local i = shown[slot]
+    local i = (slot <= vis) and shown[slot + S.scroll] or nil
     row.ti = i
     local t = i and tasks[i] or nil
     if row.hitDing ~= nil then
@@ -1530,7 +1535,12 @@ local function redraw()
     win.empty:SetText(#tasks == 0 and "No tasks yet. Click the cog to add some."
       or "Nothing scheduled for today.")
   end
-  if showList then y = y + math.max(nShown, 1) * ROW_H end
+  if showList then y = y + math.max(vis, 1) * ROW_H end
+  place(win.more, 12, y, showList and maxScroll > 0)
+  if showList and maxScroll > 0 then
+    win.more:SetText("Scroll for more  (" .. (S.scroll + 1) .. "-" .. (S.scroll + vis) .. " of " .. nShown .. ")")
+    y = y + ROW_H
+  end
 
   if minimized then
     setWindowSize(winW, anyTimer and (timersBottom + BOTTOM_PAD) or HEADER_H)
@@ -1681,6 +1691,7 @@ local function submitTask()
     end
     tasks[#tasks + 1] = { name = text, done = false, daily = newIsDaily, times = newTimes, count = 0,
       days = newDays, optional = newOptional, quest = newQuest }
+    S.scroll = MAX_TASKS -- jump to the bottom so the new task shows
     cancelEdit()
   end
   saveTasks()
@@ -2701,7 +2712,18 @@ local function createWindow()
   addBacking(w, w.allBox)
 
   w.rows = {}
-  for i = 1, MAX_TASKS do
+  K.scrollBy = function(d)
+    S.scroll = (S.scroll or 0) + d
+    redraw()
+  end
+  local function wheelScroll(wd)
+    pcall(function()
+      wd:SetHandler("OnWheelUp", function() K.scrollBy(-1) end)
+      wd:SetHandler("OnWheelDown", function() K.scrollBy(1) end)
+    end)
+  end
+  wheelScroll(w)
+  for i = 1, VISIBLE_ROWS do
     local row = {}
     row.check = main(addLabel(w, "taskmasterTask" .. i, 12, LIST_TOP, WIN_W - 90, 18,
       function() if row.ti then clickTask(row.ti) end end), function() return row.tipFn() end)
@@ -2767,10 +2789,17 @@ local function createWindow()
     row.remove = main(iconButton(w, "taskmasterRemove" .. i, skin(BUTTON_BASIC, "REMOVE"), { 18, 18 },
       function() if row.ti then removeTask(row.ti) end end, "x", RED), "Remove task")
     for _, part in ipairs({ row.up, row.down, row.remove }) do part:Show(false) end
+    for _, part in ipairs({ row.check, row.hitQuiet, row.hitDing, row.took }) do
+      if part ~= nil then wheelScroll(part) end
+    end
     w.rows[i] = row
   end
 
   w.empty = addLabel(w, "taskmasterEmpty", 12, LIST_TOP, WIN_W - 24, 18)
+  w.more = addLabel(w, "taskmasterMore", 12, LIST_TOP, WIN_W - 24, 18)
+  setColor(w.more, DIM)
+  w.more:Show(false)
+  wheelScroll(w.more)
   addBacking(w, w.empty)
   w.empty:SetText("No tasks yet. Click the cog to add some.")
   setColor(w.empty, DIM)
